@@ -288,9 +288,6 @@ struct MainWindowRootView: View {
                 onRenameCollection: { col in
                     renameTargetCollection = col
                     renameCollectionText = col.name
-                },
-                onImportRequested: {
-                    externalImportTrigger.toggle()
                 }
             )
             .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 300)

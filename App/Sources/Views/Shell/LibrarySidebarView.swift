@@ -7,7 +7,6 @@ struct LibrarySidebarView: View {
     @Binding var showingSettings: Bool
     @Binding var showingNewCollectionAlert: Bool
     let onRenameCollection: (PaperCollection) -> Void
-    let onImportRequested: () -> Void
 
     @State private var isSidebarFileDropTargeted = false
     @State private var targetedCollectionID: UUID?
@@ -115,15 +114,6 @@ struct LibrarySidebarView: View {
                     Label("Settings", systemImage: "gearshape")
                 }
                 .accessibilityLabel("Settings")
-            }
-
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    onImportRequested()
-                } label: {
-                    Label("Import", systemImage: "plus")
-                }
-                .accessibilityLabel("Import documents")
             }
         }
         #endif
