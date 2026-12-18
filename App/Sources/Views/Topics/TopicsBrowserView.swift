@@ -21,18 +21,21 @@ struct TopicsBrowserView: View {
 
     var body: some View {
         NavigationStack {
-            TopicNodeView(libraryStore: libraryStore, path: rootPath, onOpenPaper: onOpenPaper)
+            TopicNodeView(libraryStore: libraryStore, path: rootPath, route: TopicRoute.init, onOpenPaper: onOpenPaper)
                 .navigationDestination(for: TopicRoute.self) { route in
-                    TopicNodeView(libraryStore: libraryStore, path: route.path, onOpenPaper: onOpenPaper)
+                    TopicNodeView(libraryStore: libraryStore, path: route.path, route: TopicRoute.init, onOpenPaper: onOpenPaper)
                 }
         }
     }
 }
 
 /// One level of the topic tree. An empty `path` is the top level.
-struct TopicNodeView: View {
+/// `Route` is the navigation value a subtopic row pushes, so the view can live in a stack whose
+/// path is typed for a different screen (the iPad library stack also pushes the reader).
+struct TopicNodeView<Route: Hashable>: View {
     @Bindable var libraryStore: LibraryStore
     let path: [String]
+    let route: ([String]) -> Route
     var onOpenPaper: (Paper) -> Void
 
     @State private var editingPaper: Paper?
@@ -61,7 +64,7 @@ struct TopicNodeView: View {
                 if !children.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
-                            NavigationLink(value: TopicRoute(path: child.path)) {
+                            NavigationLink(value: route(child.path)) {
                                 TopicRow(libraryStore: libraryStore, node: child)
                             }
                             .buttonStyle(.plain)

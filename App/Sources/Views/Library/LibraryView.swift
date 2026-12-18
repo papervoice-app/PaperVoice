@@ -1303,12 +1303,12 @@ private struct PaperRowView: View {
                     showShadow: true,
                     fixedAspect: true
                 )
-                .frame(width: 54, height: 73)
+                .frame(width: 44, height: 60)
             }
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(paper.title)
-                    .font(.headline)
+                    .font(.body.weight(.semibold))
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
 
                 if !paper.authors.isEmpty {

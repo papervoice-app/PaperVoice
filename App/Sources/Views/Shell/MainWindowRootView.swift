@@ -22,6 +22,14 @@ struct MainWindowRootView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .content
     @State private var columnVisibilityBeforeFullScreen: NavigationSplitViewVisibility?
+    /// iPad library stack: the library at the root, then topics and the reader pushed over it.
+    @State private var detailPath: [DetailRoute] = []
+    /// The columns the reader last showed while open; saved when the reader closes by going back.
+    @State private var readerColumnsWhileReading: Bool?
+    @State private var closingReaderFromSidebar = false
+    /// Whether the reader keeps the sidebar visible. Off by default, as in Books: a paper gets the
+    /// whole width; the sidebar button brings the library back.
+    @AppStorage("readerShowsSidebar") private var readerShowsSidebar = false
 
     @State private var compactTab: CompactTab = MainWindowRootView.initialCompactTab()
     @State private var showingSettings = false
@@ -52,7 +60,11 @@ struct MainWindowRootView: View {
     var body: some View {
         Group {
             if horizontalSizeClass == .regular {
+                #if targetEnvironment(macCatalyst)
                 regularSplitShell
+                #else
+                padSplitShell
+                #endif
             } else {
                 compactStackShell
             }
@@ -110,6 +122,10 @@ struct MainWindowRootView: View {
             if let id = selectedPaperID, !papers.contains(where: { $0.id == id }) {
                 selectedPaperID = nil
                 autoPlayPaperID = nil
+            }
+            detailPath.removeAll { route in
+                guard let id = route.readerTarget?.paperID else { return false }
+                return !papers.contains(where: { $0.id == id })
             }
         }
         .onContinueUserActivity(PaperDragConstants.openPaperActivityType) { activity in
@@ -274,7 +290,161 @@ struct MainWindowRootView: View {
         playback.paper != nil && !playback.utterances.isEmpty && navigationPath.isEmpty
     }
 
-    // MARK: - iPad / Regular Split Layout
+    // MARK: - iPad Layout
+
+    /// iPad: sidebar and one wide library column. A paper pushes the reader onto the library's stack
+    /// and the sidebar collapses so the reader gets the whole width; going back restores it.
+    private var padSplitShell: some View {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            LibrarySidebarView(
+                libraryStore: libraryStore,
+                selection: $sidebarSelection,
+                showingSettings: $showingSettings,
+                showingNewCollectionAlert: $showingNewCollectionAlert,
+                onRenameCollection: { col in
+                    renameTargetCollection = col
+                    renameCollectionText = col.name
+                }
+            )
+            .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
+        } detail: {
+            NavigationStack(path: $detailPath) {
+                padLibraryRoot
+                    .navigationDestination(for: DetailRoute.self) { route in
+                        padDestination(route)
+                    }
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onChange(of: padIsReading) { _, reading in
+            if reading {
+                readerColumnsWhileReading = readerShowsSidebar
+                setColumnVisibility(readerShowsSidebar ? .all : .detailOnly)
+            } else {
+                if !closingReaderFromSidebar, let shown = readerColumnsWhileReading {
+                    readerShowsSidebar = shown
+                }
+                readerColumnsWhileReading = nil
+                closingReaderFromSidebar = false
+                setColumnVisibility(.all)
+            }
+        }
+        .onChange(of: columnVisibility) { _, visibility in
+            // Remember the user's own choice while a paper is open (not the focus mode's).
+            guard padIsReading, !ReaderFullScreen.shared.isActive else { return }
+            readerColumnsWhileReading = visibility != .detailOnly
+        }
+        .onChange(of: sidebarSelection) { _, _ in
+            guard !detailPath.isEmpty else { return }
+            closingReaderFromSidebar = padIsReading
+            detailPath = []
+        }
+        .onChange(of: detailPath) { _, path in
+            selectedPaperID = path.last?.readerTarget?.paperID
+        }
+        .onChange(of: ReaderFullScreen.shared.isActive) { _, _ in applyFocusColumns() }
+    }
+
+    private var padIsReading: Bool {
+        detailPath.last?.readerTarget != nil
+    }
+
+    private func setColumnVisibility(_ visibility: NavigationSplitViewVisibility) {
+        guard columnVisibility != visibility else { return }
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
+            columnVisibility = visibility
+        }
+    }
+
+    private func pushReader(_ target: PaperNavigationTarget) {
+        if let last = detailPath.last, last.readerTarget != nil {
+            detailPath[detailPath.count - 1] = .reader(target)
+        } else {
+            detailPath.append(.reader(target))
+        }
+    }
+
+    @ViewBuilder
+    private var padLibraryRoot: some View {
+        Group {
+            if sidebarSelection == .highlightsAndNotes {
+                AnnotationsListView(
+                    papers: libraryStore.papers,
+                    scopedPaper: nil,
+                    annotationStore: .shared,
+                    onJumpToAnnotation: { paper, annotation in
+                        pushReader(PaperNavigationTarget(
+                            paperID: paper.id,
+                            autoPlay: false,
+                            initialBlockID: annotation.anchor.start.blockID
+                        ))
+                    }
+                )
+            } else if case .topic(let path) = sidebarSelection {
+                TopicNodeView(libraryStore: libraryStore, path: path, route: DetailRoute.topic) { paper in
+                    pushReader(PaperNavigationTarget(paperID: paper.id, autoPlay: false))
+                }
+                .id(path)
+            } else {
+                LibraryView(
+                    libraryStore: libraryStore,
+                    engineManager: engineManager,
+                    playback: playback,
+                    syncService: syncService,
+                    navigationPath: $navigationPath,
+                    libraryFilter: activeLibraryFilter,
+                    selectedPaperID: $selectedPaperID,
+                    isEmbeddedInSplitView: true,
+                    onOpenPaperInSplit: { paper, autoPlay in
+                        pushReader(PaperNavigationTarget(paperID: paper.id, autoPlay: autoPlay))
+                    },
+                    onOpenPaperAtBlockInSplit: { paper, blockID in
+                        pushReader(PaperNavigationTarget(paperID: paper.id, autoPlay: false, initialBlockID: blockID))
+                    },
+                    externalImportTrigger: $externalImportTrigger,
+                    externalSearchTrigger: $externalSearchTrigger,
+                    externalDismissSheetTrigger: $externalDismissSheetTrigger,
+                    hasActiveSheet: $hasActiveLibrarySheet
+                )
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if playback.paper != nil && !playback.utterances.isEmpty {
+                MiniPlayerBar(playback: playback)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func padDestination(_ route: DetailRoute) -> some View {
+        switch route {
+        case .topic(let path):
+            TopicNodeView(libraryStore: libraryStore, path: path, route: DetailRoute.topic) { paper in
+                pushReader(PaperNavigationTarget(paperID: paper.id, autoPlay: false))
+            }
+        case .reader(let target):
+            if let paper = libraryStore.papers.first(where: { $0.id == target.paperID }) {
+                ReaderView(
+                    paper: paper,
+                    autoStartPlayback: target.autoPlay,
+                    initialJumpBlockID: target.initialBlockID,
+                    libraryStore: libraryStore,
+                    engineManager: engineManager,
+                    playback: playback,
+                    syncService: syncService
+                )
+                .id("\(paper.id.uuidString)-\(target.initialBlockID ?? "")")
+            } else {
+                ContentUnavailableView(
+                    "Paper Unavailable",
+                    systemImage: "doc.questionmark",
+                    description: Text("This paper may have been deleted.")
+                )
+            }
+        }
+    }
+
+    // MARK: - Mac / Three-Column Split Layout
 
     private var regularSplitShell: some View {
         NavigationSplitView(
@@ -412,19 +582,34 @@ struct MainWindowRootView: View {
     }
 
     private func openPaperInCurrentWindow(paperID: UUID, autoPlay: Bool) {
+        #if targetEnvironment(macCatalyst)
+        // On iPad the reader is pushed over whatever list is showing, Notes included, so going
+        // back returns there; the Mac's detail column has no room for Notes and a paper at once.
         if sidebarSelection == .highlightsAndNotes {
             sidebarSelection = .all
         }
+        #endif
         autoPlayPaperID = autoPlay ? paperID : nil
         selectedPaperID = paperID
         if horizontalSizeClass == .compact {
             navigationPath = [PaperNavigationTarget(paperID: paperID, autoPlay: autoPlay)]
+        } else {
+            #if !targetEnvironment(macCatalyst)
+            detailPath = [.reader(PaperNavigationTarget(paperID: paperID, autoPlay: autoPlay))]
+            #endif
         }
     }
 
     private func syncNavigationForSizeClassChange(from oldSize: UserInterfaceSizeClass?, to newSize: UserInterfaceSizeClass?) {
         guard oldSize != newSize else { return }
         if oldSize == .regular && newSize == .compact {
+            #if !targetEnvironment(macCatalyst)
+            if let target = detailPath.last?.readerTarget {
+                navigationPath = [target]
+                detailPath = []
+                return
+            }
+            #endif
             if sidebarSelection != .highlightsAndNotes,
                let paperID = selectedPaperID,
                navigationPath.last?.paperID != paperID {
@@ -434,8 +619,22 @@ struct MainWindowRootView: View {
             if let top = navigationPath.last {
                 selectedPaperID = top.paperID
                 autoPlayPaperID = nil
+                #if !targetEnvironment(macCatalyst)
+                detailPath = [.reader(PaperNavigationTarget(paperID: top.paperID, autoPlay: false, initialBlockID: top.initialBlockID))]
+                #endif
             }
         }
+    }
+}
+
+/// What the iPad library stack can push: a subtopic, or the reader.
+enum DetailRoute: Hashable {
+    case topic([String])
+    case reader(PaperNavigationTarget)
+
+    var readerTarget: PaperNavigationTarget? {
+        if case .reader(let target) = self { return target }
+        return nil
     }
 }
 
