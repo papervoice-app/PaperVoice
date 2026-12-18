@@ -231,7 +231,7 @@ struct MainWindowRootView: View {
             Tab("Books", systemImage: "book.closed", value: CompactTab.books) {
                 compactStack(.books) { compactLibrary(shelf: .book) }
             }
-            Tab("Notes", systemImage: "highlighter", value: CompactTab.notes) {
+            Tab("Notes", systemImage: "note.text", value: CompactTab.notes) {
                 compactStack(.notes) {
                     AnnotationsListView(
                         papers: libraryStore.papers,

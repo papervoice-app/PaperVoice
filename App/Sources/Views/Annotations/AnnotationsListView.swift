@@ -14,7 +14,7 @@ enum AnnotationFilterScope: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// "Highlights & Notes" view: works either scoped to a single paper or across the entire library.
+/// "Notes" view: works either scoped to a single paper or across the entire library.
 struct AnnotationsListView: View {
     let papers: [Paper]
     let scopedPaper: Paper?
@@ -147,7 +147,7 @@ struct AnnotationsListView: View {
             if entries.isEmpty {
                 ContentUnavailableView(
                     emptyTitle,
-                    systemImage: filterScope == .issues ? "exclamationmark.bubble" : "highlighter",
+                    systemImage: filterScope == .issues ? "exclamationmark.bubble" : "note.text",
                     description: Text(emptyDescription)
                 )
             } else {
@@ -205,7 +205,7 @@ struct AnnotationsListView: View {
             }
         }
         .macListLayout()
-        .navigationTitle(scopedPaper == nil ? "Highlights & Notes" : "Paper Highlights")
+        .navigationTitle(scopedPaper == nil ? "Notes" : "Paper Notes")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchQuery, prompt: "Search highlights, notes, tags")
         .toolbar {

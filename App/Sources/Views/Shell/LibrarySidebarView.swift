@@ -100,16 +100,6 @@ struct LibrarySidebarView: View {
             }
 
             TopicSidebarSection(libraryStore: libraryStore) { SidebarDestination.topic($0) }
-
-            Section("Notes & Markup") {
-                NavigationLink(value: SidebarDestination.highlightsAndNotes) {
-                    Label(
-                        SidebarDestination.highlightsAndNotes.title,
-                        systemImage: SidebarDestination.highlightsAndNotes.systemImage
-                    )
-                }
-                .hoverEffect(.highlight)
-            }
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) { TopicProgressPill(service: libraryStore.topicService) }

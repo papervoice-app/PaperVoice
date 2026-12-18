@@ -91,7 +91,7 @@ struct NoteEditorSheet: View {
                         }
                     }
                 } footer: {
-                    Text("Issues are listed under Issues in Highlights & Notes and can be exported as a checklist.")
+                    Text("Issues are listed under Issues in Notes and can be exported as a checklist.")
                 }
 
                 Section("Style") {

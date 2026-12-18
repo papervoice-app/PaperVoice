@@ -789,9 +789,9 @@ struct ReaderView: View {
                         Button {
                             showingHighlightsSheet = true
                         } label: {
-                            Image(systemName: paperAnnotations.isEmpty ? "bookmark" : "bookmark.fill")
+                            Image(systemName: "note.text")
                         }
-                        .accessibilityLabel("Highlights and Notes")
+                        .accessibilityLabel("Notes")
 
                         Button {
                             askSeededBlock = nil
@@ -816,9 +816,9 @@ struct ReaderView: View {
                         Button {
                             showingHighlightsSheet = true
                         } label: {
-                            Image(systemName: paperAnnotations.isEmpty ? "bookmark" : "bookmark.fill")
+                            Image(systemName: "note.text")
                         }
-                        .accessibilityLabel("Highlights and Notes")
+                        .accessibilityLabel("Notes")
 
                         Button {
                             askSeededBlock = nil

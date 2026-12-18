@@ -1,7 +1,7 @@
 import PaperModel
 import SwiftUI
 
-/// Detail pane shown beside the Highlights & Notes list until a highlight is opened.
+/// Detail pane shown beside the Notes list until a note is opened.
 struct HighlightsNotesDetailView: View {
     @Bindable var playback: PlaybackController
     var papers: [Paper]
@@ -17,7 +17,7 @@ struct HighlightsNotesDetailView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             ContentUnavailableView {
-                Label("Highlights & Notes", systemImage: "highlighter")
+                Label("Notes", systemImage: "note.text")
             } description: {
                 Text(totalCount == 0
                      ? "Tap a sentence in a paper, then pick a colour to highlight it. Highlights, notes and Apple Pencil ink appear here."
@@ -34,7 +34,7 @@ struct HighlightsNotesDetailView: View {
                 MiniPlayerBar(playback: playback)
             }
         }
-        .navigationTitle("Highlights & Notes")
+        .navigationTitle("Notes")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

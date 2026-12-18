@@ -62,7 +62,7 @@ enum SidebarDestination: Hashable, Identifiable, Sendable {
         case .books: "Books"
         case .finished: "Finished"
         case .collection: "Collection"
-        case .highlightsAndNotes: "Highlights & Notes"
+        case .highlightsAndNotes: "Notes"
         case .topic(let path): path.last ?? "Topics"
         }
     }
@@ -75,7 +75,7 @@ enum SidebarDestination: Hashable, Identifiable, Sendable {
         case .books: "book.closed"
         case .finished: "checkmark.circle"
         case .collection: "tag"
-        case .highlightsAndNotes: "highlighter"
+        case .highlightsAndNotes: "note.text"
         case .topic: "square.stack.3d.up"
         }
     }
@@ -85,6 +85,7 @@ enum SidebarDestination: Hashable, Identifiable, Sendable {
         .all,
         .papers,
         .books,
-        .finished
+        .finished,
+        .highlightsAndNotes
     ]
 }
