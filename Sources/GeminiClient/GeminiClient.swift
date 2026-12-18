@@ -94,6 +94,17 @@ public struct GeminiClient: Sendable {
         return text
     }
 
+    /// One non-streaming call that sends an image with a prompt and returns the model's plain text answer.
+    public func generateText(modelID: String, instructions: String, prompt: String, imageData: Data, mimeType: String = "image/png") async throws -> String {
+        guard !apiKey.isEmpty else { throw GeminiError.missingKey }
+        let req = try builder.imageRequest(apiKey: apiKey, modelID: modelID, instructions: instructions, prompt: prompt,
+                                           imageData: imageData, mimeType: mimeType)
+        let (data, response) = try await dataRetrying(req)
+        try Self.check(response: response, body: data)
+        guard let text = GeminiRequestBuilder.answerText(fromGenerateContent: data) else { throw GeminiError.emptyResponse }
+        return text
+    }
+
     /// Gemini often answers 503 ("model overloaded") or 429 for a few seconds at a time.
     /// Those, and 500/502/504, are retried up to three times with growing, jittered waits.
     static let maxRetries = 3

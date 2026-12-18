@@ -13,6 +13,7 @@ let package = Package(
         .library(name: "SpeechScript", targets: ["SpeechScript"]),
         .library(name: "NeuralTTS", targets: ["NeuralTTS"]),
         .library(name: "PaperQA", targets: ["PaperQA"]),
+        .library(name: "EquationRecovery", targets: ["EquationRecovery"]),
         .library(name: "GeminiClient", targets: ["GeminiClient"]),
         .library(name: "Annotations", targets: ["Annotations"]),
         .library(name: "LinkImport", targets: ["LinkImport"]),
@@ -29,7 +30,8 @@ let package = Package(
         .target(name: "SpeechScript", dependencies: ["PaperModel"]),
         .target(name: "NeuralTTS", dependencies: ["PaperModel", "FluidAudio"], exclude: ["README.md"], resources: [.process("Resources")]),
         .target(name: "PaperQA", dependencies: ["PaperModel", "SpeechScript"]),
-        .target(name: "GeminiClient", dependencies: ["PaperModel", "PaperQA"]),
+        .target(name: "EquationRecovery", dependencies: ["PaperModel"]),
+        .target(name: "GeminiClient", dependencies: ["PaperModel", "PaperQA", "EquationRecovery"]),
         .target(
             name: "Annotations",
             dependencies: ["PaperModel", "SpeechScript"],
@@ -45,7 +47,8 @@ let package = Package(
         .testTarget(name: "PDFImportTests", dependencies: ["PDFImport"]),
         .testTarget(name: "SpeechScriptTests", dependencies: ["SpeechScript"]),
         .testTarget(name: "NeuralTTSTests", dependencies: ["NeuralTTS"]),
-        .testTarget(name: "GeminiClientTests", dependencies: ["GeminiClient", "PaperQA", "PaperModel"]),
+        .testTarget(name: "GeminiClientTests", dependencies: ["GeminiClient", "PaperQA", "PaperModel", "EquationRecovery"]),
+        .testTarget(name: "EquationRecoveryTests", dependencies: ["EquationRecovery", "PaperModel"]),
         .testTarget(name: "PaperQATests", dependencies: ["PaperQA", "ArxivImport"]),
         .testTarget(name: "AnnotationsTests", dependencies: ["Annotations", "ArxivImport"]),
     ]

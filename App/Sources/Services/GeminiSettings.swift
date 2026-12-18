@@ -40,12 +40,17 @@ final class GeminiSettings {
         }
     }
     private(set) var hasKey: Bool
+    /// Send equation images from PDF imports to Gemini to recover their LaTeX. On by default; it only acts when a key is stored.
+    var recoverEquationLaTeX: Bool {
+        didSet { defaults.set(recoverEquationLaTeX, forKey: Keys.recoverEquationLaTeX) }
+    }
 
     private enum Keys {
         static let engine = "qa.engine"
         static let webSearch = "qa.gemini.webSearch"
         static let model = "qa.gemini.model"
         static let models = "qa.gemini.models"
+        static let recoverEquationLaTeX = "pdf.recoverEquationLaTeX"
     }
 
     init(defaults: UserDefaults = .standard, keychain: KeychainStore = .gemini) {
@@ -60,12 +65,16 @@ final class GeminiSettings {
             models = []
         }
         hasKey = keychain.read() != nil
+        recoverEquationLaTeX = defaults.object(forKey: Keys.recoverEquationLaTeX) as? Bool ?? true
     }
 
     var apiKey: String? { keychain.read() }
 
     /// True when Gemini should answer: opted in and a key is stored.
     var isGeminiActive: Bool { engine == .gemini && hasKey }
+
+    /// True when equation LaTeX should be recovered: the setting is on and a key is stored.
+    var isEquationRecoveryActive: Bool { recoverEquationLaTeX && hasKey }
 
     @discardableResult
     func saveKey(_ key: String) -> Bool {
