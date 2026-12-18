@@ -9,7 +9,7 @@ import UIKit
 
 // MARK: - SpellChecker De-hyphenation Helper
 
-private enum Dehyphenator {
+enum Dehyphenator {
     static let compoundPrefixes: Set<String> = [
         "non", "pre", "post", "re", "sub", "multi", "cross", "well", "high", "low",
         "self", "anti", "semi", "co", "fine", "open", "large", "small", "state",
@@ -18,7 +18,10 @@ private enum Dehyphenator {
         "class", "function", "rule", "preference", "instruction", "prompt", "llm"
     ]
 
-    static func join(previous: String, next: String) -> String {
+    /// Joins `previous` (ending in a line-break hyphen) with `next`. Deciding whether the hyphen goes away:
+    /// 1. the paper's own vocabulary, when it has seen the word or compound whole elsewhere;
+    /// 2. otherwise the system spell checker.
+    static func join(previous: String, next: String, vocabulary: DocumentVocabulary? = nil) -> String {
         let trimmedPrev = previous.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
         let trimmedNext = next.replacingOccurrences(of: #"^\s+"#, with: "", options: .regularExpression)
 
@@ -38,7 +41,9 @@ private enum Dehyphenator {
         let joined = lastWord + firstWord
         let lowerPrefix = lastWord.lowercased()
         let keepHyphen: Bool
-        if compoundPrefixes.contains(lowerPrefix) && isValidWord(firstWord) && !isValidWord(joined) {
+        if let seen = vocabularyVerdict(previous: trimmedPrev, lastWord: lastWord, firstWord: firstWord, vocabulary: vocabulary) {
+            keepHyphen = seen
+        } else if compoundPrefixes.contains(lowerPrefix) && isValidWord(firstWord) && !isValidWord(joined) {
             keepHyphen = true
         } else if isValidWord(joined) {
             keepHyphen = false
@@ -53,6 +58,19 @@ private enum Dehyphenator {
         } else {
             return String(trimmedPrev.dropLast()) + trimmedNext
         }
+    }
+
+    /// True = keep the hyphen, false = drop it, nil = the paper never prints it whole (ask the spell checker).
+    /// A compound ("state-of-the-" + "art") is judged by its whole token, not only the last word.
+    private static func vocabularyVerdict(previous: String, lastWord: String, firstWord: String, vocabulary: DocumentVocabulary?) -> Bool? {
+        guard let vocabulary else { return nil }
+        let token = previous.range(of: #"\S+$"#, options: .regularExpression).map { String(previous[$0]) } ?? previous
+        let stem = String(token.dropLast()).trimmingCharacters(in: .punctuationCharacters.union(.symbols).subtracting(CharacterSet(charactersIn: "-")))
+        let whole = vocabulary.wordCount(lastWord + firstWord)
+        let compound = vocabulary.compoundCount(stem + "-" + firstWord)
+        if whole > compound { return false }
+        if compound > whole { return true }
+        return nil
     }
 
     private static func lastAlphaToken(in s: String) -> String? {
@@ -115,7 +133,7 @@ enum InlineBuilder {
         pattern: #"\b(?:Figure|Fig\.|Table|Eq\.|Equation|Section|Sec\.|Appendix|Listing|Algorithm)\s+(?:\(?\d+(?:\.\d+)*\)?|[A-Z](?:\.\d+)*)\b"#
     )
 
-    static func buildInlines(from lines: [ExtractedLine], footnoteMarks: [String: String]) -> [Inline] {
+    static func buildInlines(from lines: [ExtractedLine], footnoteMarks: [String: String], vocabulary: DocumentVocabulary? = nil) -> [Inline] {
         guard !lines.isEmpty else { return [] }
         var rawInlines: [Inline] = []
 
@@ -127,18 +145,18 @@ enum InlineBuilder {
                     let prevTrimmed = prevStr.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
                     if prevTrimmed.hasSuffix("-") || prevTrimmed.hasSuffix("\u{00AD}") {
                         let firstWord = nextText.trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? ""
-                        let combined = Dehyphenator.join(previous: prevTrimmed, next: firstWord)
-                        // Replace prev trailing word + hyphen, and strip firstWord from current line's spans
-                        if let lastWordRange = prevTrimmed.range(of: #"[A-Za-z]+[-\u{00AD}]$"#, options: .regularExpression) {
+                        // Replace prev trailing token + hyphen, and strip firstWord from current line's spans.
+                        // The whole token (not just its last word) goes to the de-hyphenator so that
+                        // "state-of-the-" + "art" can be judged as the compound it is.
+                        if let lastWordRange = prevTrimmed.range(of: #"\S*[A-Za-z][-\u{00AD}]$"#, options: .regularExpression) {
                             let prefix = String(prevTrimmed[..<lastWordRange.lowerBound])
-                            let mergedWord = Dehyphenator.join(previous: String(prevTrimmed[lastWordRange]), next: firstWord)
+                            let mergedWord = Dehyphenator.join(previous: String(prevTrimmed[lastWordRange]), next: firstWord, vocabulary: vocabulary)
                             rawInlines[rawInlines.count - 1] = .text(prefix + mergedWord, style: prevStyle)
                             var remainingLine = line
                             stripPrefixChars(firstWord.count, from: &remainingLine)
                             rawInlines.append(contentsOf: convertLineSpans(remainingLine, footnoteMarks: footnoteMarks))
                             continue
                         }
-                        _ = combined
                     }
                 }
                 if case .text(let s, let st)? = rawInlines.last, !s.hasSuffix(" ") {
@@ -386,6 +404,14 @@ enum BlockBuilder {
         var currentRole: BlockRole = .front
         var nextBlockIndex = 0
 
+        // The paper's own words, built once, so broken words are rejoined as the paper spells them.
+        let vocabulary = DocumentVocabulary(lineTexts: pages.flatMap { page in
+            page.orderedElements.compactMap { element -> String? in
+                if case .line(let l) = element.kind { return l.text }
+                return nil
+            }
+        })
+
         func appendBlock(_ kind: BlockKind, role: BlockRole? = nil, pageIndex: Int) {
             let id = "b\(nextBlockIndex)"
             nextBlockIndex += 1
@@ -420,7 +446,7 @@ enum BlockBuilder {
             func flushPendingLines() {
                 guard !pendingLines.isEmpty else { return }
                 if currentRole == .references {
-                    let refBlocks = buildReferenceBlocks(lines: pendingLines, colMetrics: colMetrics, footnoteMarks: page.footnoteMarks)
+                    let refBlocks = buildReferenceBlocks(lines: pendingLines, colMetrics: colMetrics, footnoteMarks: page.footnoteMarks, vocabulary: vocabulary)
                     for ref in refBlocks {
                         appendBlock(ref, role: .references, pageIndex: page.pageIndex)
                     }
@@ -437,7 +463,8 @@ enum BlockBuilder {
                         bodyFontSize: bodyFontSize,
                         footnoteMarks: page.footnoteMarks,
                         currentRole: currentRole,
-                        allowSingleOrderedContinuation: prevWasOrderedList
+                        allowSingleOrderedContinuation: prevWasOrderedList,
+                        vocabulary: vocabulary
                     )
                     for b in built {
                         appendBlock(b, role: currentRole, pageIndex: page.pageIndex)
@@ -508,7 +535,8 @@ enum BlockBuilder {
                         colMetrics: colMetrics,
                         bodyFontSize: bodyFontSize,
                         role: currentRole,
-                        inList: pendingLines.first.map { isBulletOrOrderedStart($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? false
+                        inList: pendingLines.first.map { isBulletOrOrderedStart($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? false,
+                        prevPrev: pendingLines.count >= 2 ? pendingLines[pendingLines.count - 2] : nil
                     )
                     if isParaStart {
                         flushPendingLines()
@@ -546,7 +574,10 @@ enum BlockBuilder {
         }
 
         // 3. Coalesce adjacent list blocks of the same kind, and resolve crossRef targetBlockIDs
-        blocks = mergeContinuationParagraphs(blocks: blocks)
+        // Copyright and permission boilerplate goes before split paragraphs are rejoined, so a notice
+        // cut off at a column break cannot be glued to the text that follows.
+        blocks = VenueBoilerplate.strip(blocks: blocks)
+        blocks = mergeContinuationParagraphs(blocks: blocks, vocabulary: vocabulary)
         blocks = coalesceAdjacentLists(blocks: blocks)
         blocks = resolveCrossReferences(blocks: blocks)
         blocks = restoreSmallCapsNames(blocks: blocks, title: title)
@@ -1053,7 +1084,8 @@ enum BlockBuilder {
         colMetrics: ColumnMetrics,
         bodyFontSize: CGFloat,
         role: BlockRole,
-        inList: Bool = false
+        inList: Bool = false,
+        prevPrev: ExtractedLine? = nil
     ) -> Bool {
         // Crossed column or large vertical jump -> new paragraph
         if let g = colMetrics.gutterX {
@@ -1112,8 +1144,75 @@ enum BlockBuilder {
         if prev.maxX < colRight - 35 && prevEndsSentence {
             return true
         }
+        // Line stops well short of the edge although the next word would have fit
+        if !inList, role != .front, role != .abstract,
+           nextWordWouldHaveFit(prev: prev, prevPrev: prevPrev, next: next, colRight: colRight, prevEndsSentence: prevEndsSentence) {
+            return true
+        }
 
         return false
+    }
+
+    /// "Would the next word have fit?" A typesetter breaks a line only when the next word does not fit,
+    /// so a line that ends far short of the column edge while the next line's first word would have fit
+    /// in the gap ends its paragraph. Justified text never gets here (its lines reach the edge), and the
+    /// test stays silent when the answer is unreliable: a hyphen-broken word, an unmeasurable first word
+    /// (math, scripts), a block that is simply narrower than the column (abstract, quote, text wrapped
+    /// around a float: the line before also stops at the same x), or a lowercase continuation after a
+    /// line with no closing punctuation.
+    static func nextWordWouldHaveFit(
+        prev: ExtractedLine,
+        prevPrev: ExtractedLine?,
+        next: ExtractedLine,
+        colRight: CGFloat,
+        prevEndsSentence: Bool
+    ) -> Bool {
+        let prevTrim = prev.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = prevTrim.last, last != "-", last != "\u{00AD}" else { return false }
+        let gap = colRight - prev.maxX
+        // "Well short": more than two and a half ems of room.
+        guard gap >= prev.fontSize * 2.5 else { return false }
+        guard let wordWidth = firstWordWidth(of: next) else { return false }
+        let space = prev.fontSize * 0.25
+        // Fit with 15% slack and 2 pt, since the width is measured on a different line.
+        guard gap > (wordWidth + space) * 1.15 + 2 else { return false }
+        if let pp = prevPrev, abs(pp.maxX - prev.maxX) <= 4, colRight - pp.maxX >= prev.fontSize * 2.5 {
+            return false
+        }
+        if !prevEndsSentence, let first = next.text.trimmingCharacters(in: .whitespacesAndNewlines).first,
+           first.isLetter, first.isLowercase {
+            return false
+        }
+        return true
+    }
+
+    /// Width in points of the first word on a line, measured from its spans (proportional to the
+    /// characters taken from each span); nil when it cannot be trusted: no spans, a word that is
+    /// not plain text, or one set in a math font or as a script.
+    static func firstWordWidth(of line: ExtractedLine) -> CGFloat? {
+        var width: CGFloat = 0
+        var chars = 0
+        var finished = false
+        for span in line.spans {
+            guard !span.text.isEmpty, span.bounds.width > 0 else { continue }
+            let perChar = span.bounds.width / CGFloat(span.text.count)
+            var taken = 0
+            for ch in span.text {
+                if ch.isWhitespace {
+                    if taken > 0 || chars > 0 { finished = true; break }
+                    continue
+                }
+                taken += 1
+            }
+            if taken > 0 {
+                if span.isMathFont || span.isSuperscript || span.isSubscript { return nil }
+                width += perChar * CGFloat(taken)
+                chars += taken
+            }
+            if finished { break }
+        }
+        guard chars > 0, chars <= 24 else { return nil }
+        return width
     }
 
     private static func buildProseBlocks(
@@ -1122,7 +1221,8 @@ enum BlockBuilder {
         bodyFontSize: CGFloat,
         footnoteMarks: [String: String],
         currentRole: BlockRole,
-        allowSingleOrderedContinuation: Bool = false
+        allowSingleOrderedContinuation: Bool = false,
+        vocabulary: DocumentVocabulary? = nil
     ) -> [BlockKind] {
         // Check for pure monospace code block
         let monoLineCount = lines.filter { l in
@@ -1151,12 +1251,12 @@ enum BlockBuilder {
                 }
                 // Keep single-item ordered paragraphs unless clearly a multi-item list (or continuation of an ordered list)
                 if !ordered || items.count >= 2 || allowSingleOrderedContinuation || firstTrim.range(of: #"^(?:1\.|\(1\))\s+"#, options: .regularExpression) != nil {
-                    return [.list(ordered: ordered, items: items.map { InlineBuilder.buildInlines(from: $0, footnoteMarks: footnoteMarks) })]
+                    return [.list(ordered: ordered, items: items.map { InlineBuilder.buildInlines(from: $0, footnoteMarks: footnoteMarks, vocabulary: vocabulary) })]
                 }
             }
         }
 
-        let inlines = InlineBuilder.buildInlines(from: lines, footnoteMarks: footnoteMarks)
+        let inlines = InlineBuilder.buildInlines(from: lines, footnoteMarks: footnoteMarks, vocabulary: vocabulary)
         if inlines.isEmpty { return [] }
         return [.paragraph(inlines)]
     }
@@ -1164,7 +1264,8 @@ enum BlockBuilder {
     private static func buildReferenceBlocks(
         lines: [ExtractedLine],
         colMetrics: ColumnMetrics,
-        footnoteMarks: [String: String]
+        footnoteMarks: [String: String],
+        vocabulary: DocumentVocabulary? = nil
     ) -> [BlockKind] {
         var entries: [[ExtractedLine]] = []
         let colLeftBase = colMetrics.leftEdge
@@ -1203,7 +1304,7 @@ enum BlockBuilder {
                 }
                 linesToUse[0] = firstLine
             }
-            let content = InlineBuilder.buildInlines(from: linesToUse, footnoteMarks: footnoteMarks)
+            let content = InlineBuilder.buildInlines(from: linesToUse, footnoteMarks: footnoteMarks, vocabulary: vocabulary)
             return .reference(label: label, content: content)
         }
     }
@@ -1220,7 +1321,7 @@ enum BlockBuilder {
     /// figure or table in between): the earlier part ends without terminal punctuation and the
     /// later part starts lowercase. Floats stay after the rejoined paragraph; never merges across
     /// equations, headings or lists, where "where ..." legitimately starts a new block.
-    static func mergeContinuationParagraphs(blocks: [Block]) -> [Block] {
+    static func mergeContinuationParagraphs(blocks: [Block], vocabulary: DocumentVocabulary? = nil) -> [Block] {
         var out: [Block] = []
         var openParagraph: Int?
         for block in blocks {
@@ -1229,7 +1330,7 @@ enum BlockBuilder {
                 if let pi = openParagraph, out[pi].role == block.role,
                    case .paragraph(let prevInlines) = out[pi].kind,
                    isContinuation(previous: prevInlines.displayText, next: inlines.displayText) {
-                    out[pi].kind = .paragraph(joinParagraphInlines(prevInlines, inlines))
+                    out[pi].kind = .paragraph(joinParagraphInlines(prevInlines, inlines, vocabulary: vocabulary))
                     continue
                 }
                 out.append(block)
@@ -1252,10 +1353,10 @@ enum BlockBuilder {
         return first.isLetter && first.isLowercase
     }
 
-    private static func joinParagraphInlines(_ prev: [Inline], _ next: [Inline]) -> [Inline] {
+    private static func joinParagraphInlines(_ prev: [Inline], _ next: [Inline], vocabulary: DocumentVocabulary?) -> [Inline] {
         guard let tail = prev.last, let head = next.first else { return prev + next }
         if case .text(let a, let style) = tail, case .text(let b, let headStyle) = head, style == headStyle {
-            return prev.dropLast() + [.text(Dehyphenator.join(previous: a, next: b), style: style)] + next.dropFirst()
+            return prev.dropLast() + [.text(Dehyphenator.join(previous: a, next: b, vocabulary: vocabulary), style: style)] + next.dropFirst()
         }
         return prev + [.text(" ", style: [])] + next
     }
