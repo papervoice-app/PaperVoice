@@ -84,17 +84,21 @@ struct LibrarySidebarView: View {
                 HStack {
                     Text("Collections")
                     Spacer()
-                    Button {
-                        showingNewCollectionAlert = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(minWidth: 44, minHeight: 32, alignment: .trailing)
-                            .contentShape(Rectangle())
+                    // With no collections the "New Collection…" row is the one way in; the header
+                    // button only appears once there are rows, so the action never shows twice.
+                    if !libraryStore.collections.isEmpty {
+                        Button {
+                            showingNewCollectionAlert = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minWidth: 44, minHeight: 32, alignment: .trailing)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("New Collection")
+                        .hoverEffect(.highlight)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("New Collection")
-                    .hoverEffect(.highlight)
                 }
             }
 
