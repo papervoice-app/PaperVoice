@@ -380,6 +380,13 @@ struct ReaderView: View {
         inferredPages = PDFPageMapping.inferPageIndices(blocks: paper.blocks, pageTexts: texts)
     }
 
+    private func contentModeBinding(proxy: ScrollViewProxy) -> Binding<ReaderContentMode> {
+        Binding(
+            get: { contentMode },
+            set: { switchContentMode(to: $0, proxy: proxy) }
+        )
+    }
+
     private func switchContentMode(to mode: ReaderContentMode, proxy: ScrollViewProxy) {
         guard mode != contentMode else { return }
         if mode == .pdf {
@@ -739,66 +746,47 @@ struct ReaderView: View {
                 #endif
             }
             .toolbar {
-                if hasOriginalPDF {
+                // iPad and Mac: Outline leading, the paper title in the middle, and four controls
+                // trailing (Find, Aa, Ask, ⋯). Reader/PDF, full screen, Notes and the spoken-sentence
+                // highlighter live in ⋯ so the title keeps its room.
+                if hasOriginalPDF && horizontalSizeClass != .regular {
                     ToolbarItem(placement: .principal) {
-                        Picker("View", selection: Binding(
-                            get: { contentMode },
-                            set: { switchContentMode(to: $0, proxy: proxy) }
-                        )) {
+                        Picker("View", selection: contentModeBinding(proxy: proxy)) {
                             ForEach(ReaderContentMode.allCases) { Text($0.rawValue).tag($0) }
                         }
                         .pickerStyle(.segmented)
-                        .frame(width: horizontalSizeClass == .regular ? 180 : 130)
+                        .frame(width: 130)
                     }
                 }
                 if horizontalSizeClass == .regular {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .topBarLeading) {
                         Button {
                             showingOutline = true
                         } label: {
                             Image(systemName: "list.bullet.indent")
                         }
                         .accessibilityLabel("Outline")
-
-                        if ReaderFullScreen.isSupported {
-                            Button {
-                                toggleFullScreen()
-                            } label: {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            }
-                            .accessibilityLabel("Full Screen")
-                        }
                     }
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 }
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            showingFindBar.toggle()
+                            if !showingFindBar { clearFindState() }
+                        }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel("Find in paper")
+
                     if horizontalSizeClass == .regular {
-                        if canHighlightCurrentSpoken {
-                            Button {
-                                highlightCurrentSpokenSentence()
-                            } label: {
-                                Image(systemName: "highlighter")
-                            }
-                            .accessibilityLabel("Highlight current spoken sentence")
-                        }
-
                         Button {
-                            withAnimation(.snappy(duration: 0.2)) {
-                                showingFindBar.toggle()
-                                if !showingFindBar { clearFindState() }
-                            }
+                            showingAppearance = true
                         } label: {
-                            Image(systemName: "magnifyingglass")
+                            Image(systemName: "textformat.size")
                         }
-                        .accessibilityLabel("Find in paper")
-
-                        Button {
-                            showingHighlightsSheet = true
-                        } label: {
-                            Image(systemName: "note.text")
-                        }
-                        .accessibilityLabel("Notes")
+                        .accessibilityLabel("Reading Appearance")
 
                         Button {
                             askSeededBlock = nil
@@ -810,16 +798,6 @@ struct ReaderView: View {
                         }
                         .accessibilityLabel("Ask about this paper")
                     } else {
-                        Button {
-                            withAnimation(.snappy(duration: 0.2)) {
-                                showingFindBar.toggle()
-                                if !showingFindBar { clearFindState() }
-                            }
-                        } label: {
-                            Image(systemName: "magnifyingglass")
-                        }
-                        .accessibilityLabel("Find in paper")
-
                         Button {
                             showingHighlightsSheet = true
                         } label: {
@@ -839,15 +817,29 @@ struct ReaderView: View {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if horizontalSizeClass == .regular {
-                        Button {
-                            showingAppearance = true
-                        } label: {
-                            Image(systemName: "textformat.size")
-                        }
-                        .accessibilityLabel("Reading Appearance")
-                    }
                     Menu {
+                        if horizontalSizeClass == .regular {
+                            if hasOriginalPDF {
+                                Picker("View", selection: contentModeBinding(proxy: proxy)) {
+                                    ForEach(ReaderContentMode.allCases) { Text($0.rawValue).tag($0) }
+                                }
+                                .pickerStyle(.inline)
+                            }
+                            if canHighlightCurrentSpoken {
+                                Button("Highlight Spoken Sentence", systemImage: "highlighter") {
+                                    highlightCurrentSpokenSentence()
+                                }
+                            }
+                            Button("Highlights & Notes", systemImage: "note.text") {
+                                showingHighlightsSheet = true
+                            }
+                            if ReaderFullScreen.isSupported {
+                                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                                    toggleFullScreen()
+                                }
+                            }
+                            Divider()
+                        }
                         if horizontalSizeClass != .regular {
                             if canHighlightCurrentSpoken {
                                 Button("Highlight Spoken Sentence", systemImage: "highlighter") {
