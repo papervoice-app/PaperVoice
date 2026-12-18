@@ -618,7 +618,7 @@ struct ReaderView: View {
                             .frame(maxWidth: 680, alignment: .leading)
                             .padding(.horizontal, horizontalPadding)
                             .padding(.top, 12)
-                            .padding(.bottom, 120)
+                            .padding(.bottom, 24)
                             .frame(maxWidth: .infinity)
                             .background {
                                 // Empty space (margins, gaps) brings the chrome back from full screen.
@@ -630,6 +630,7 @@ struct ReaderView: View {
                             }
                         }
                         .scrollIndicators(isFullScreen || Self.isMac ? .visible : .automatic)
+                        .scrollEdgeEffectStyle(.hard, for: .bottom)
                         .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.2) { ids in
                             topVisibleBlockIDs = Set(ids)
                         }
@@ -664,7 +665,9 @@ struct ReaderView: View {
                         .transition(.opacity)
                     }
 
-                    GlassEffectContainer(spacing: 8) {
+                }
+                .overlay(alignment: .bottom) {
+                    // Transient notices float just above the player without resizing the inset.
                     VStack(spacing: 8) {
                         if let statusToastMessage {
                             Text(statusToastMessage)
@@ -694,7 +697,14 @@ struct ReaderView: View {
                             .buttonBorderShape(.capsule)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
-
+                    }
+                    .padding(.bottom, 8)
+                }
+                // The player sits in the content's bottom inset rather than over it, so the last
+                // lines scroll clear of it and come to rest above it.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    GlassEffectContainer(spacing: 8) {
+                    VStack(spacing: 8) {
                         MiniPlayerBar(playback: playback)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
 

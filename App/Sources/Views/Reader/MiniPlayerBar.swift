@@ -32,6 +32,8 @@ struct MiniPlayerBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+        // A thick material under the glass keeps text that scrolls beneath from showing through.
+        .background(.thickMaterial, in: .rect(cornerRadius: 24, style: .continuous))
         .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
         .frame(maxWidth: horizontalSizeClass == .regular ? 680 : .infinity)
         .padding(.horizontal, 12)
