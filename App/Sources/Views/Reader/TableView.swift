@@ -133,6 +133,9 @@ struct TableView: View {
                             .stroke(theme.mutedTextColor.opacity(0.2), lineWidth: 1)
                     )
                 }
+                // Wide tables: flash the scroll bar when the table appears so it is clear that
+                // more columns sit off to the side.
+                .scrollIndicatorsFlash(onAppear: true)
             } else if let imagePath = table.imagePath,
                       let image = UIImage(contentsOfFile: paperDirectory.appendingPathComponent(imagePath).path) {
                 Image(uiImage: image)
