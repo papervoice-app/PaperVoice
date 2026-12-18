@@ -34,7 +34,8 @@ struct PaperReaderWindowView: View {
                         autoStartPlayback: false,
                         libraryStore: libraryStore,
                         engineManager: engineManager,
-                        playback: playback
+                        playback: playback,
+                        syncService: syncService
                     )
                     .id(paper.id)
                 } else {

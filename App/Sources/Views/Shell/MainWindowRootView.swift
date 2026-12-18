@@ -207,7 +207,8 @@ struct MainWindowRootView: View {
                             initialJumpBlockID: target.initialBlockID,
                             libraryStore: libraryStore,
                             engineManager: engineManager,
-                            playback: playback
+                            playback: playback,
+                            syncService: syncService
                         )
                         .id(paper.id)
                         .toolbarVisibility(.hidden, for: .tabBar)
@@ -350,7 +351,8 @@ struct MainWindowRootView: View {
                         initialJumpBlockID: initialJumpBlockID,
                         libraryStore: libraryStore,
                         engineManager: engineManager,
-                        playback: playback
+                        playback: playback,
+                        syncService: syncService
                     )
                     .id("\(paper.id.uuidString)-\(initialJumpBlockID ?? "")")
                 } else if sidebarSelection == .highlightsAndNotes {

@@ -22,6 +22,8 @@ struct ReaderView: View {
     let paper: Paper
     var autoStartPlayback: Bool = false
     var initialJumpBlockID: String? = nil
+    /// Lets the Settings sheet opened from the reader show the same sections as everywhere else.
+    var syncService: SyncService? = nil
 
     @Bindable var libraryStore: LibraryStore
     @Bindable var engineManager: SpeechEngineManager
@@ -104,6 +106,7 @@ struct ReaderView: View {
         libraryStore: LibraryStore,
         engineManager: SpeechEngineManager,
         playback: PlaybackController,
+        syncService: SyncService? = nil,
         annotationStore: AnnotationStore = .shared
     ) {
         self.paper = paper
@@ -112,6 +115,7 @@ struct ReaderView: View {
         self.libraryStore = libraryStore
         self.engineManager = engineManager
         self.playback = playback
+        self.syncService = syncService
         self.annotationStore = annotationStore
 
         let initialHierarchy = ReaderLayout.analyze(paper: paper)
@@ -1095,7 +1099,7 @@ struct ReaderView: View {
                         engineManager: engineManager,
                         playback: playback,
                         libraryStore: libraryStore,
-                        syncService: nil
+                        syncService: syncService
                     )
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
