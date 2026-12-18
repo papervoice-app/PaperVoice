@@ -13,10 +13,6 @@ enum LibraryFilter: Hashable, Sendable {
         if case .collection(let id) = self { return id }
         return nil
     }
-
-    var showsContinueShelf: Bool {
-        self == .all
-    }
 }
 
 enum SidebarDestination: Hashable, Identifiable, Sendable {

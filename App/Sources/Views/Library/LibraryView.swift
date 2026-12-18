@@ -128,7 +128,9 @@ struct LibraryView: View {
     private var continueItems: [ContinueShelfItem] {
         guard searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               activeCollectionID == nil,
-              (!isEmbeddedInSplitView || libraryFilter.showsContinueShelf) else {
+              // In the split view the sidebar's Continue Reading row lists these papers, so a
+              // featured card above All Items would only repeat the first card of the list below.
+              !isEmbeddedInSplitView else {
             return []
         }
 
