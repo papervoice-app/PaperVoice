@@ -48,6 +48,7 @@ struct LibraryView: View {
     @State private var newCollectionName = ""
     @State private var detailTargetPaper: Paper?
     @State private var collectionTargetPaper: Paper?
+    @State private var paperPendingDeletion: Paper?
     @State private var renameTargetCollection: PaperCollection?
     @State private var renameCollectionText = ""
     @State private var importPickerError: String?
@@ -521,9 +522,26 @@ struct LibraryView: View {
                     openWindow(id: "paper-reader", value: paper.id)
                 } : nil,
                 onDelete: {
-                    deletePaper(paper)
+                    // The details sheet dismisses itself first; wait so the dialog isn't swallowed.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(400))
+                        requestDelete(paper)
+                    }
                 }
             )
+        }
+        .confirmationDialog(
+            deleteDialogTitle,
+            isPresented: deleteDialogBinding,
+            titleVisibility: .visible,
+            presenting: paperPendingDeletion
+        ) { paper in
+            Button("Delete", role: .destructive) {
+                deletePaper(paper)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Its highlights and notes are deleted too. This can't be undone.")
         }
         .sheet(item: $collectionTargetPaper) { paper in
             PaperCollectionsSheet(paper: paper, libraryStore: libraryStore)
@@ -712,7 +730,7 @@ struct LibraryView: View {
                                     collectionTargetPaper = paper
                                 }
                                 .accessibilityAction(named: "Delete") {
-                                    deletePaper(paper)
+                                    requestDelete(paper)
                                 }
                                 .task(id: coverTaskID(for: paper)) {
                                     await coverService.ensureLoaded(
@@ -829,9 +847,9 @@ struct LibraryView: View {
         .onDrag {
             PaperDragConstants.makeItemProvider(for: paper)
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
-                deletePaper(paper)
+                requestDelete(paper)
             } label: {
                 Label("Delete", systemImage: "trash")
             }
@@ -852,7 +870,7 @@ struct LibraryView: View {
             collectionTargetPaper = paper
         }
         .accessibilityAction(named: "Delete") {
-            deletePaper(paper)
+            requestDelete(paper)
         }
         .task(id: coverTaskID(for: paper)) {
             await coverService.ensureLoaded(
@@ -1043,8 +1061,8 @@ struct LibraryView: View {
 
         Divider()
 
-        Button("Delete", systemImage: "trash", role: .destructive) {
-            deletePaper(paper)
+        Button("Delete…", systemImage: "trash", role: .destructive) {
+            requestDelete(paper)
         }
     }
 
@@ -1099,6 +1117,24 @@ struct LibraryView: View {
                 }
             }
         }
+    }
+
+    private func requestDelete(_ paper: Paper) {
+        paperPendingDeletion = paper
+    }
+
+    private var deleteDialogTitle: String {
+        if let paper = paperPendingDeletion {
+            return "Delete “\(paper.title)”?"
+        }
+        return "Delete this item?"
+    }
+
+    private var deleteDialogBinding: Binding<Bool> {
+        Binding(
+            get: { paperPendingDeletion != nil },
+            set: { if !$0 { paperPendingDeletion = nil } }
+        )
     }
 
     private func deletePaper(_ paper: Paper) {
