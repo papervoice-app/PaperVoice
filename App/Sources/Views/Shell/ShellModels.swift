@@ -56,8 +56,8 @@ enum SidebarDestination: Hashable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .continueReading: "Continue"
-        case .all: "All"
+        case .continueReading: "Continue Reading"
+        case .all: "All Items"
         case .papers: "Papers"
         case .books: "Books"
         case .finished: "Finished"

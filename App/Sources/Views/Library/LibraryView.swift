@@ -179,8 +179,8 @@ struct LibraryView: View {
             }
         }
         switch libraryFilter {
-        case .continueReading: return "Continue"
-        case .all: return "All Papers"
+        case .continueReading: return "Continue Reading"
+        case .all: return "All Items"
         case .papers: return "Papers"
         case .books: return "Books"
         case .finished: return "Finished"
@@ -192,16 +192,26 @@ struct LibraryView: View {
     private var sectionHeaderTitle: String {
         if isEmbeddedInSplitView {
             switch libraryFilter {
-            case .continueReading: return "In Progress"
-            case .all: return "All Papers"
+            case .continueReading: return "Continue Reading"
+            case .all: return "All Items"
             case .papers: return "Papers"
             case .books: return "Books"
             case .finished: return "Finished"
             case .collection: return navigationTitleText
             }
         }
-        if let compactShelf { return selectedCollectionName ?? (compactShelf == .book ? "All Books" : "All Papers") }
-        return selectedCollectionName ?? "All Papers"
+        return selectedCollectionName ?? navigationTitleText
+    }
+
+    /// The list header only earns its place when it says something the navigation title doesn't.
+    private var showsSectionHeader: Bool {
+        sectionHeaderTitle != navigationTitleText
+    }
+
+    private var itemCountSubtitle: String {
+        guard !showsSectionHeader, !displayedPapers.isEmpty else { return "" }
+        let count = displayedPapers.count
+        return count == 1 ? "1 item" : "\(count) items"
     }
 
     @ToolbarContentBuilder
@@ -369,6 +379,7 @@ struct LibraryView: View {
             PaperDropHandler.handleFileDrop(providers: providers, libraryStore: libraryStore)
         }
         .navigationTitle(navigationTitleText)
+        .navigationSubtitle(itemCountSubtitle)
         .searchable(
             text: $searchQuery,
             isPresented: $isSearchPresented,
@@ -640,7 +651,7 @@ struct LibraryView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
-                    if !displayedPapers.isEmpty {
+                    if !displayedPapers.isEmpty && showsSectionHeader {
                         HStack(alignment: .firstTextBaseline) {
                             Text(sectionHeaderTitle)
                                 .font(.title3.weight(.bold))
@@ -778,9 +789,13 @@ struct LibraryView: View {
                     }
                 }
             } else {
-                Section("\(sectionHeaderTitle) (\(displayedPapers.count))") {
+                Section {
                     ForEach(displayedPapers) { paper in
                         paperListRow(paper)
+                    }
+                } header: {
+                    if showsSectionHeader {
+                        Text("\(sectionHeaderTitle) (\(displayedPapers.count))")
                     }
                 }
             }

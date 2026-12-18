@@ -60,7 +60,7 @@ struct ContinueShelfView<MenuContent: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Self.headerGap) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Continue")
+                Text("Continue Reading")
                     .font(.title3.weight(.bold))
                     .accessibilityAddTraits(.isHeader)
 
