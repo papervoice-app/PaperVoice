@@ -18,9 +18,11 @@ enum LatexParseCheck {
 }
 
 /// Recovers LaTeX for equations in PDF imports, in the background, so the reader can typeset them and
-/// speech can read them. Each equation image goes to Gemini once; the answer is kept only when it passes
-/// `GlyphGate`. Every outcome that is not a transient failure is written into paper.json, so later
-/// launches do not ask again. Runs only with a Gemini key and the "Recover equation LaTeX" setting on.
+/// speech can read them. Each equation image goes to the chosen reader (MinerU on this device, or Gemini) once;
+/// the answer is kept only when it passes `GlyphGate`. Every outcome that is not a transient failure is written
+/// into paper.json with the reader's id, so later launches do not ask that reader again, while the other reader
+/// may still try an equation the first one gave up on. Runs only with the "Recover equation LaTeX" setting on
+/// and the chosen reader available.
 @MainActor
 final class EquationLaTeXService {
     /// Results are written to the store and disk in groups of this size, and once more when a paper finishes.
@@ -35,6 +37,8 @@ final class EquationLaTeXService {
     @ObservationIgnored private var epochs: [UUID: Int] = [:]
     @ObservationIgnored private var currentPaperID: UUID?
     @ObservationIgnored private var currentJob: Task<Void, Never>?
+    /// Reader of the paper being processed now.
+    @ObservationIgnored private var runningBackend: EquationBackend?
 
     init(settings: GeminiSettings = .shared) {
         self.settings = settings
@@ -61,10 +65,10 @@ final class EquationLaTeXService {
 
     /// Papers already in the library that still have unattempted equations. Cheap when there are none.
     func backfill() {
-        guard let store, settings.isEquationRecoveryActive else { return }
+        guard let store, let backend = settings.activeEquationBackend else { return }
         let ids = store.papers.filter { paper in
             paper.source == .pdfOnDevice
-                && !EquationRecoveryPipeline.candidates(in: paper.blocks, recognizerID: GeminiEquationRecognizer.recognizerID).isEmpty
+                && !EquationRecoveryPipeline.candidates(in: paper.blocks, recognizerID: backend.recognizerID).isEmpty
         }.map(\.id)
         enqueue(ids)
     }
@@ -80,11 +84,15 @@ final class EquationLaTeXService {
     /// Stops when the setting or key goes away; starts a backfill when it comes back.
     private func observeSettings() {
         withObservationTracking {
-            _ = settings.isEquationRecoveryActive
+            _ = settings.activeEquationBackend
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                if self.settings.isEquationRecoveryActive { self.backfill() } else { self.cancelAll() }
+                let backend = self.settings.activeEquationBackend
+                // A run in progress belongs to the reader that was chosen when it started. Stop it, so a switch to
+                // on-device does not keep sending images to Gemini; the next paper in the queue uses the new reader.
+                if backend != self.runningBackend { self.currentJob?.cancel() }
+                if backend != nil { self.backfill() } else { self.cancelAll() }
                 self.observeSettings()
             }
         }
@@ -129,13 +137,17 @@ final class EquationLaTeXService {
         guard let store,
               let paper = store.papers.first(where: { $0.id == paperID }),
               paper.source == .pdfOnDevice,
-              let key = settings.apiKey, !key.isEmpty else { return }
-        let recognizer = GeminiEquationRecognizer(client: GeminiClient(apiKey: key), modelID: settings.resolvedModel.id)
+              let backend = settings.activeEquationBackend,
+              let recognizer = makeRecognizer(for: backend) else { return }
         let recognizerID = recognizer.id
+        runningBackend = backend
+        defer { runningBackend = nil }
         let candidates = EquationRecoveryPipeline.candidates(in: paper.blocks, recognizerID: recognizerID)
         guard !candidates.isEmpty else { return }
 
-        let pipeline = EquationRecoveryPipeline(recognizer: recognizer, concurrency: 2, canRender: LatexParseCheck.canParse)
+        // One model, one GPU: a second on-device call at the same time only adds memory. Gemini is network-bound.
+        let concurrency = backend == .onDevice ? 1 : 2
+        let pipeline = EquationRecoveryPipeline(recognizer: recognizer, concurrency: concurrency, canRender: LatexParseCheck.canParse)
         let directory = store.paperDirectory(for: paperID)
         let epoch = epochs[paperID, default: 0]
         let batch = Batch()
@@ -151,6 +163,16 @@ final class EquationLaTeXService {
         )
         await flush(batch, paperID: paperID, epoch: epoch, recognizerID: recognizerID)
         equationLog.info("equation LaTeX: \(batch.recovered, privacy: .public) of \(candidates.count, privacy: .public) recovered")
+    }
+
+    private func makeRecognizer(for backend: EquationBackend) -> (any EquationRecognizer)? {
+        switch backend {
+        case .onDevice:
+            return MinerUEquationRecognizer.shared
+        case .gemini:
+            guard let key = settings.apiKey, !key.isEmpty else { return nil }
+            return GeminiEquationRecognizer(client: GeminiClient(apiKey: key), modelID: settings.resolvedModel.id)
+        }
     }
 
     private func record(_ candidate: EquationCandidate, _ outcome: EquationRecoveryOutcome, batch: Batch,

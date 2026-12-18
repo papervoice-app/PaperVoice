@@ -1,3 +1,4 @@
+import EquationRecovery
 import GeminiClient
 import SwiftUI
 #if canImport(UIKit)
@@ -7,6 +8,8 @@ import UIKit
 /// "AI Model" settings: choose the answer engine for "Ask about this paper" and manage the Gemini API key.
 struct AIModelSettingsView: View {
     @State private var settings = GeminiSettings.shared
+    @State private var modelStore = ModelStore.shared
+    @State private var confirmDeleteModel = false
     @State private var keyDraft = ""
     @State private var status: TestStatus = .idle
     @State private var confirmRemove = false
@@ -29,12 +32,15 @@ struct AIModelSettingsView: View {
                 Text("On-device keeps everything on this device. Gemini sends the paper text and your questions to Google.")
             }
 
-            if settings.hasKey {
-                Section {
-                    Toggle("Recover equation LaTeX", isOn: $settings.recoverEquationLaTeX)
-                } footer: {
-                    Text("Sends a small image of each equation in imported PDFs to Gemini, so equations are typeset and read aloud correctly.")
-                }
+            Section {
+                Toggle("Recover equation LaTeX", isOn: $settings.recoverEquationLaTeX)
+            } footer: {
+                Text("Reads each equation in imported PDFs from a small image of it, so equations are typeset and read aloud correctly.")
+            }
+
+            if settings.recoverEquationLaTeX {
+                equationReaderSection
+                equationModelSection
             }
 
             if settings.engine == .gemini {
@@ -53,6 +59,8 @@ struct AIModelSettingsView: View {
         .navigationTitle("AI Model")
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            modelStore.importFromDropFolderIfPresent()
+            modelStore.refresh()
             if settings.engine == .gemini, settings.hasKey, settings.models.isEmpty { await testKey() }
         }
         .confirmationDialog("Remove the Gemini API key?", isPresented: $confirmRemove, titleVisibility: .visible) {
@@ -64,9 +72,90 @@ struct AIModelSettingsView: View {
         } message: {
             Text("Ask about this paper switches back to on-device.")
         }
+        .confirmationDialog("Delete the equation model?", isPresented: $confirmDeleteModel, titleVisibility: .visible) {
+            Button("Delete Model", role: .destructive) { modelStore.delete() }
+        } message: {
+            Text("Equations are no longer read on this device until you install it again.")
+        }
     }
 
     // MARK: Sections
+
+    private var equationReaderBinding: Binding<EquationBackend> {
+        Binding(get: { settings.effectiveEquationReader }, set: { settings.chooseEquationReader($0) })
+    }
+
+    private var equationReaderSection: some View {
+        Section {
+            Picker("Equation reader", selection: equationReaderBinding) {
+                ForEach(EquationBackend.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } header: {
+            Text("Equation reader")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("On Device keeps equation images on this device. Gemini sends them to Google.")
+                if settings.effectiveEquationReader == .onDevice, !modelStore.isInstalled {
+                    Text("Install the equation model below to read equations on this device.")
+                }
+                if settings.effectiveEquationReader == .gemini, !settings.hasKey {
+                    Text("Gemini needs an API key. Set the answer engine to Gemini above to add one.")
+                }
+            }
+        }
+    }
+
+    private var equationModelSection: some View {
+        Section {
+            switch modelStore.activity {
+            case .downloading(let fraction):
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Downloading")
+                        Spacer()
+                        Text(fraction, format: .percent.precision(.fractionLength(0)))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    ProgressView(value: fraction)
+                }
+                Button("Cancel Download", role: .cancel) { modelStore.cancelDownload() }
+            case .installing:
+                HStack {
+                    Text("Installing")
+                    Spacer()
+                    ProgressView()
+                }
+            case .idle:
+                LabeledContent("Equation model") {
+                    if modelStore.isInstalled {
+                        Text("Installed, \(ByteCountFormatter.string(fromByteCount: modelStore.installedBytes, countStyle: .file))")
+                    } else {
+                        Text("Not installed")
+                    }
+                }
+                if modelStore.isInstalled {
+                    Button("Delete Model", role: .destructive) { confirmDeleteModel = true }
+                } else if modelStore.canDownload {
+                    Button("Download Model") { modelStore.startDownload() }
+                }
+            }
+            if let message = modelStore.errorMessage {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+            }
+        } header: {
+            Text("On-device equation model")
+        } footer: {
+            if modelStore.isInstalled {
+                Text("MinerU2.5-Pro reads equations without a network connection. It uses about 1 GB of memory while it works and is unloaded when idle.")
+            } else {
+                Text("MinerU2.5-Pro is about 640 MB. To install it without a download, put the folder \(MinerUModelLayout.folderName) in PaperVoice > Import in the Files app, then reopen this screen.")
+            }
+        }
+    }
 
     private var keySection: some View {
         Section {
@@ -166,6 +255,15 @@ struct AIModelSettingsView: View {
             status = .failed(e.friendlyMessage)
         } catch {
             status = .failed(error.localizedDescription)
+        }
+    }
+}
+
+private extension EquationBackend {
+    var title: String {
+        switch self {
+        case .onDevice: "On Device (MinerU)"
+        case .gemini: "Gemini"
         }
     }
 }

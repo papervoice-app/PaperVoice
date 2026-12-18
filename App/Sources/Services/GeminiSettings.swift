@@ -1,3 +1,4 @@
+import EquationRecovery
 import Foundation
 import GeminiClient
 import Observation
@@ -40,9 +41,13 @@ final class GeminiSettings {
         }
     }
     private(set) var hasKey: Bool
-    /// Send equation images from PDF imports to Gemini to recover their LaTeX. On by default; it only acts when a key is stored.
+    /// Recover equation LaTeX in PDF imports. On by default; it only acts when the chosen reader is available.
     var recoverEquationLaTeX: Bool {
         didSet { defaults.set(recoverEquationLaTeX, forKey: Keys.recoverEquationLaTeX) }
+    }
+    /// The reader the user picked, or nil while they have not picked one (then `effectiveEquationReader` decides).
+    private(set) var equationReaderChoice: EquationBackend? {
+        didSet { defaults.set(equationReaderChoice?.rawValue, forKey: Keys.equationReader) }
     }
 
     private enum Keys {
@@ -51,6 +56,7 @@ final class GeminiSettings {
         static let model = "qa.gemini.model"
         static let models = "qa.gemini.models"
         static let recoverEquationLaTeX = "pdf.recoverEquationLaTeX"
+        static let equationReader = "pdf.equationReader"
     }
 
     init(defaults: UserDefaults = .standard, keychain: KeychainStore = .gemini) {
@@ -66,6 +72,7 @@ final class GeminiSettings {
         }
         hasKey = keychain.read() != nil
         recoverEquationLaTeX = defaults.object(forKey: Keys.recoverEquationLaTeX) as? Bool ?? true
+        equationReaderChoice = EquationBackend(rawValue: defaults.string(forKey: Keys.equationReader) ?? "")
     }
 
     var apiKey: String? { keychain.read() }
@@ -73,8 +80,25 @@ final class GeminiSettings {
     /// True when Gemini should answer: opted in and a key is stored.
     var isGeminiActive: Bool { engine == .gemini && hasKey }
 
-    /// True when equation LaTeX should be recovered: the setting is on and a key is stored.
-    var isEquationRecoveryActive: Bool { recoverEquationLaTeX && hasKey }
+    /// The reader shown in settings: the user's pick, else on-device when the model is installed, else Gemini when a key is stored.
+    var effectiveEquationReader: EquationBackend {
+        EquationBackend.effective(preference: equationReaderChoice, onDeviceModelInstalled: ModelStore.shared.isInstalled, geminiKeyStored: hasKey)
+    }
+
+    /// Picking a reader is a choice from then on; the default no longer follows what is installed.
+    func chooseEquationReader(_ reader: EquationBackend) {
+        equationReaderChoice = reader
+    }
+
+    /// The reader that can run now, or nil when recovery is off or the chosen reader is not available
+    /// (on-device model not installed, or no Gemini key).
+    var activeEquationBackend: EquationBackend? {
+        guard recoverEquationLaTeX else { return nil }
+        return EquationBackend.resolve(preference: equationReaderChoice, onDeviceModelInstalled: ModelStore.shared.isInstalled, geminiKeyStored: hasKey)
+    }
+
+    /// True when equation LaTeX should be recovered: the setting is on and the chosen reader is available.
+    var isEquationRecoveryActive: Bool { activeEquationBackend != nil }
 
     @discardableResult
     func saveKey(_ key: String) -> Bool {

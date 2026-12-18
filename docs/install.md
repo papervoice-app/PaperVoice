@@ -54,3 +54,11 @@ git tag v1.2.0 && git push origin v1.2.0
 - **"No iPhone or iPad found".** Unlock the phone, check it is on the same Wi-Fi or plugged in, and run `xcrun devicectl list devices`. A phone that has never been connected by USB to this Mac won't appear over Wi-Fi.
 - **"Device is locked" during install.** Unlock the phone and run `make auto-deploy-now` or `make device` again.
 - **App closes right after launch.** The profile is not trusted yet (**Settings → General → VPN & Device Management**) or it has expired; run `make auto-deploy-now`.
+
+## On-device equation model (optional)
+
+PDF equations can be read on the device with MinerU2.5-Pro (4-bit, about 640 MB), so no Gemini key is needed.
+Copy a folder named exactly `MinerU2.5-Pro-4bit` (it holds `config.json`, `tokenizer.json` and `model.safetensors`) into
+PaperVoice > Import in the Files app, or into the app's `Documents/Import` with Finder file sharing. The app moves it to
+Application Support at the next launch, and Settings > AI Model > On-device equation model shows it as installed.
+It does not run in the iOS Simulator.

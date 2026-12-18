@@ -23,6 +23,7 @@ struct PaperVoiceApp: App {
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
                     GeminiSettings.shared.importKeyFileIfPresent()
+                    ModelStore.shared.importFromDropFolderIfPresent()
             libraryStore.importFromDropFolder()
             libraryStore.topicService.backfillMissing()
             libraryStore.equationService.backfill()
@@ -45,6 +46,11 @@ struct PaperVoiceApp: App {
                 }
             }
         }
+        #if !targetEnvironment(macCatalyst)
+        .backgroundTask(.urlSession(ModelStore.sessionIdentifier)) {
+            await ModelStore.shared.reconnectBackgroundSession()
+        }
+        #endif
         .commands {
             PaperVoiceCommands(
                 engineManager: engineManager,
@@ -90,7 +96,11 @@ struct PaperVoiceApp: App {
             await engineManager.refreshStates()
             await syncService.syncIfConfigured(libraryStore: libraryStore)
             GeminiSettings.shared.importKeyFileIfPresent()
+            ModelStore.shared.importFromDropFolderIfPresent()
             libraryStore.importFromDropFolder()
+            #if DEBUG || MINERU_SELFTEST
+            await MinerUSelfTest.runIfRequested()
+            #endif
             #if DEBUG && targetEnvironment(simulator)
             // Simulator testing: `simctl launch <dev> local.papervoice.app -importPaths a.pdf:b.pdf`
             if let raw = UserDefaults.standard.string(forKey: "importPaths") {
