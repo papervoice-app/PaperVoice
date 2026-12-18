@@ -710,7 +710,7 @@ struct ReaderView: View {
                 }
             }
             .macContentTint(theme.accentColor)
-            .navigationTitle("")
+            .navigationTitle(paper.title)
             .navigationBarTitleDisplayMode(.inline)
             #if targetEnvironment(macCatalyst)
             .toolbarVisibility(.automatic, for: .navigationBar)
