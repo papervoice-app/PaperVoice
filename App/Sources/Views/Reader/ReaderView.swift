@@ -164,7 +164,7 @@ struct ReaderView: View {
     @Environment(\.openWindow) private var openWindow
 
     private var fullScreen: ReaderFullScreen { ReaderFullScreen.shared }
-    /// Focus mode: custom full screen on iPhone/iPad, the window's system full screen on the Mac.
+    /// Full screen: custom full screen on iPhone/iPad, the window's system full screen on the Mac.
     private var isFullScreen: Bool {
         #if targetEnvironment(macCatalyst)
         macWindowIsFullScreen
@@ -2243,10 +2243,10 @@ private struct ReaderAppearancePopover: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("Focus Mode", isOn: $preferences.focusMode)
+                Toggle("Dim Other Paragraphs", isOn: $preferences.focusMode)
                     .font(.subheadline)
 
-                Text("Dim other blocks while playing")
+                Text("While listening, fade everything except the paragraph being read")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.top, -6)
