@@ -17,6 +17,17 @@ struct EquationView: View {
     var onRemoveAnnotation: ((Annotation) -> Void)? = nil
     var onMarkIssue: ((Annotation) -> Void)? = nil
 
+    /// For LaTeX recovered from a PDF: show the PDF's own crop instead of the typeset equation.
+    @State private var showsOriginalImage = false
+
+    /// The crop of the PDF equation, offered next to recovered LaTeX so it can be checked.
+    private var hasRecoveredLatexWithImage: Bool {
+        guard equation.latexSource != nil,
+              let latex = equation.latex, !latex.isEmpty,
+              let path = equation.imagePath, !path.isEmpty else { return false }
+        return FileManager.default.fileExists(atPath: paperDirectory.appendingPathComponent(path).path)
+    }
+
     private var primaryAnnotation: Annotation? {
         blockAnnotations.first
     }
@@ -118,6 +129,18 @@ struct EquationView: View {
                 }
             }
 
+            if hasRecoveredLatexWithImage {
+                Button {
+                    showsOriginalImage.toggle()
+                } label: {
+                    if showsOriginalImage {
+                        Label("Show Typeset Equation", systemImage: "function")
+                    } else {
+                        Label("Show Original", systemImage: "photo")
+                    }
+                }
+            }
+
             if let latex = equation.latex?.trimmingCharacters(in: .whitespacesAndNewlines), !latex.isEmpty {
                 Button {
                     UIPasteboard.general.string = latex
@@ -170,7 +193,14 @@ struct EquationView: View {
 
     @ViewBuilder
     private func equationContent(scale: Double) -> some View {
-        if let latex = equation.latex,
+        if showsOriginalImage, hasRecoveredLatexWithImage,
+           let imagePath = equation.imagePath,
+           let image = loadLocalImage(relativePath: imagePath) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxHeight: 90)
+        } else if let latex = equation.latex,
            !latex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            InlineMathCache.canParse(latex) {
             SwiftMathDisplayView(

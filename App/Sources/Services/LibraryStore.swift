@@ -1,6 +1,7 @@
 import ArxivImport
 import CoreTransferable
 import EPUBImport
+import EquationRecovery
 import Foundation
 import Observation
 import PDFImport
@@ -43,6 +44,9 @@ final class LibraryStore {
     /// Files imported papers under topics, in the background. See `TopicService`.
     @ObservationIgnored let topicService = TopicService()
 
+    /// Recovers LaTeX for PDF equations in the background. See `EquationLaTeXService`.
+    @ObservationIgnored let equationService = EquationLaTeXService()
+
     let papersRootURL: URL
 
     private enum ImportJobKind {
@@ -75,6 +79,7 @@ final class LibraryStore {
         try? FileManager.default.createDirectory(at: self.papersRootURL, withIntermediateDirectories: true)
         loadLibrary()
         topicService.attach(to: self)
+        equationService.attach(to: self)
         backfillDocumentDates()
     }
 
@@ -311,6 +316,7 @@ final class LibraryStore {
                     )
                     updateQueueItem(job.queueItemID, status: .succeeded(paperID: paper.id, title: paper.title))
                     if !updatedExisting { topicService.paperImported(paper.id) }
+                    equationService.paperImported(paper.id)
                     anySucceeded = true
                 } catch {
                     updateQueueItem(job.queueItemID, status: .failed(Self.importErrorMessage(error)))
@@ -449,6 +455,7 @@ final class LibraryStore {
             saveMetadata()
             activeImport = nil
             topicService.paperImported(importedPaper.id)
+            equationService.paperImported(importedPaper.id)
             onLibraryMutated?()
             return importedPaper
         } catch {
@@ -535,6 +542,8 @@ final class LibraryStore {
         progressByPaperID.removeValue(forKey: existing.id)
         utteranceCountByPaperID.removeValue(forKey: existing.id)
         saveMetadata()
+        // New content: any recovery in flight for the old equations is stale, and the new ones start unattempted.
+        equationService.contentReplaced(for: existing.id)
         return updated
     }
 
@@ -837,6 +846,37 @@ final class LibraryStore {
         }
         persistTopics(of: changed)
         if !changed.isEmpty { onLibraryMutated?() }
+    }
+
+    /// Applies recovery outcomes to a paper's equation blocks. A block is touched only when it still holds the same
+    /// crop (`imagePath`) and no LaTeX, so results for replaced content are dropped. Returns how many blocks changed.
+    @discardableResult
+    func applyEquationRecovery(
+        _ results: [(blockID: String, imagePath: String, outcome: EquationRecoveryOutcome)],
+        recognizerID: String,
+        to paperID: UUID
+    ) -> Int {
+        guard let idx = papers.firstIndex(where: { $0.id == paperID }) else { return 0 }
+        var byID: [String: Int] = [:]
+        for (i, block) in papers[idx].blocks.enumerated() { byID[block.id] = i }
+        var changed = 0
+        for result in results {
+            guard let i = byID[result.blockID],
+                  case .equation(let eq) = papers[idx].blocks[i].kind,
+                  eq.imagePath == result.imagePath,
+                  let updated = eq.applying(result.outcome, recognizerID: recognizerID) else { continue }
+            papers[idx].blocks[i].kind = .equation(updated)
+            changed += 1
+        }
+        return changed
+    }
+
+    /// Writes a paper's paper.json off the main thread and returns when it is on disk, so callers can write in order.
+    func persistPaper(_ paperID: UUID) async {
+        guard let paper = papers.first(where: { $0.id == paperID }) else { return }
+        let dir = paperDirectory(for: paperID)
+        await Task.detached(priority: .utility) { try? Self.writePaper(paper, to: dir) }.value
+        onLibraryMutated?()
     }
 
     /// Writes paper.json off the main thread. The write bumps the file date, so the change syncs like a shelf override.

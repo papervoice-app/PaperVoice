@@ -47,6 +47,8 @@ targets:
       - package: PaperCore
         product: PaperQA
       - package: PaperCore
+        product: EquationRecovery
+      - package: PaperCore
         product: GeminiClient
       - package: PaperCore
         product: Annotations

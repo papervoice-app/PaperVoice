@@ -25,6 +25,7 @@ struct PaperVoiceApp: App {
                     GeminiSettings.shared.importKeyFileIfPresent()
             libraryStore.importFromDropFolder()
             libraryStore.topicService.backfillMissing()
+            libraryStore.equationService.backfill()
             #if DEBUG && targetEnvironment(simulator)
             if UserDefaults.standard.bool(forKey: "resortTopics") { libraryStore.topicService.resortAll() }
             #endif

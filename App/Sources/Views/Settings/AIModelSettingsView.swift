@@ -29,6 +29,14 @@ struct AIModelSettingsView: View {
                 Text("On-device keeps everything on this device. Gemini sends the paper text and your questions to Google.")
             }
 
+            if settings.hasKey {
+                Section {
+                    Toggle("Recover equation LaTeX", isOn: $settings.recoverEquationLaTeX)
+                } footer: {
+                    Text("Sends a small image of each equation in imported PDFs to Gemini, so equations are typeset and read aloud correctly.")
+                }
+            }
+
             if settings.engine == .gemini {
                 keySection
                 if settings.hasKey {

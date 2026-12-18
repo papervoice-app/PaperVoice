@@ -92,6 +92,35 @@ public struct GeminiRequestBuilder: Sendable {
         return req
     }
 
+    /// Non-streaming `generateContent` request with one prompt and one inline image. The image goes in
+    /// `inline_data` (base64); nothing is uploaded to a file store.
+    public func imageRequest(
+        apiKey: String,
+        modelID: String,
+        instructions: String,
+        prompt: String,
+        imageData: Data,
+        mimeType: String = "image/png"
+    ) throws -> URLRequest {
+        var req = URLRequest(url: baseURL.appendingPathComponent("models/\(modelID):generateContent"))
+        req.httpMethod = "POST"
+        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 90
+        var config: [String: Any] = ["maxOutputTokens": maxOutputTokens]
+        if let temperature { config["temperature"] = temperature }
+        let root: [String: Any] = [
+            "systemInstruction": ["parts": [["text": instructions]]],
+            "contents": [["role": "user", "parts": [
+                ["text": prompt],
+                ["inline_data": ["mime_type": mimeType, "data": imageData.base64EncodedString()]],
+            ]]],
+            "generationConfig": config,
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
+        return req
+    }
+
     /// Joined answer text of a non-streaming response. Thought parts are skipped. Nil when there is none.
     public static func answerText(fromGenerateContent data: Data) -> String? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

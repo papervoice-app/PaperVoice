@@ -148,8 +148,15 @@ public struct Equation: Codable, Sendable, Hashable {
     public var imagePath: String?
     /// Raw extracted text, last-resort for speech.
     public var rawText: String?
-    public init(latex: String? = nil, number: String? = nil, imagePath: String? = nil, rawText: String? = nil) {
+    /// Id of the recognizer that produced `latex` after import (PDF equations). Nil when the LaTeX came from the source.
+    public var latexSource: String?
+    /// Ids of recognizers that already tried this equation and were rejected or found nothing, so launches do not retry them.
+    /// Both new fields decode as nil from older paper.json files.
+    public var latexAttempts: [String]?
+    public init(latex: String? = nil, number: String? = nil, imagePath: String? = nil, rawText: String? = nil,
+                latexSource: String? = nil, latexAttempts: [String]? = nil) {
         self.latex = latex; self.number = number; self.imagePath = imagePath; self.rawText = rawText
+        self.latexSource = latexSource; self.latexAttempts = latexAttempts
     }
 }
 
