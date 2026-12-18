@@ -922,7 +922,7 @@ struct ReaderView: View {
 
                         Button("Voice & Speech Settings", systemImage: "slider.horizontal.3") {
                             #if targetEnvironment(macCatalyst)
-                            openWindow(id: "settings")
+                            MacSettingsWindow.open(using: openWindow)
                             #else
                             showingSettings = true
                             #endif

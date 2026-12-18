@@ -76,6 +76,49 @@ extension View {
     }
 }
 
+/// Keeps the Settings window single-instance. `WindowGroup` has no "reuse the open window" option on
+/// Catalyst (and `Settings`/`Window` scenes are unavailable there), so the window reports its scene session
+/// and later opens bring that scene forward instead of creating another.
+@MainActor
+enum MacSettingsWindow {
+    private static var sessionID: String?
+
+    fileprivate static func register(_ scene: UIWindowScene) {
+        sessionID = scene.session.persistentIdentifier
+    }
+
+    static func open(using openWindow: OpenWindowAction) {
+        if let sessionID,
+           let scene = UIApplication.shared.connectedScenes.first(where: { $0.session.persistentIdentifier == sessionID }) {
+            UIApplication.shared.requestSceneSessionActivation(scene.session, userActivity: nil, options: nil, errorHandler: nil)
+        } else {
+            openWindow(id: "settings")
+        }
+    }
+}
+
+private final class SceneReporterView: UIView {
+    var onScene: ((UIWindowScene) -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let scene = window?.windowScene { onScene?(scene) }
+    }
+}
+
+private struct SceneReporter: UIViewRepresentable {
+    let onScene: (UIWindowScene) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = SceneReporterView()
+        view.onScene = onScene
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
 /// Root of the "Settings…" window (⌘,).
 struct MacSettingsWindowView: View {
     var engineManager: SpeechEngineManager
@@ -94,6 +137,7 @@ struct MacSettingsWindowView: View {
         }
         .frame(minWidth: 520, minHeight: 480)
         .macWindowChrome(minimumSize: CGSize(width: 520, height: 480))
+        .background(SceneReporter { MacSettingsWindow.register($0) })
     }
 }
 #endif

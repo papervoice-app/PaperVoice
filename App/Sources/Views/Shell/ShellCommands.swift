@@ -104,7 +104,7 @@ struct PaperVoiceCommands: Commands {
         // Merge into the system View menu instead of adding a second "View" menu.
         CommandGroup(before: .toolbar) { viewMenuItems }
         CommandGroup(replacing: .appSettings) {
-            Button("Settings…") { openWindow(id: "settings") }
+            Button("Settings…") { MacSettingsWindow.open(using: openWindow) }
                 .keyboardShortcut(",", modifiers: .command)
         }
         #else
