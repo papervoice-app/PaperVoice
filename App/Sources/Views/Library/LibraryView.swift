@@ -54,7 +54,6 @@ struct LibraryView: View {
     @State private var importPickerError: String?
     @State private var isFileDropTargeted = false
     @State private var annotationStore = AnnotationStore.shared
-    @State private var showingAllHighlights = false
 
     init(
         libraryStore: LibraryStore,
@@ -312,12 +311,6 @@ struct LibraryView: View {
                 }
 
                 Button {
-                    showingAllHighlights = true
-                } label: {
-                    Label("Highlights & Notes", systemImage: "highlighter")
-                }
-
-                Button {
                     showingSettings = true
                 } label: {
                     Label("Settings", systemImage: "gearshape")
@@ -328,7 +321,7 @@ struct LibraryView: View {
     }
 
     private var anySheetPresented: Bool {
-        showingSettings || showingAllHighlights || detailTargetPaper != nil || collectionTargetPaper != nil
+        showingSettings || detailTargetPaper != nil || collectionTargetPaper != nil
     }
 
     private var trimmedSearchQuery: String {
@@ -417,25 +410,6 @@ struct LibraryView: View {
             TopicEditorSheet(libraryStore: libraryStore, paper: paper)
                 .macSheetFrame(minWidth: 480, minHeight: 440, idealWidth: 520, idealHeight: 520)
         }
-        .sheet(isPresented: $showingAllHighlights) {
-            NavigationStack {
-                AnnotationsListView(
-                    papers: libraryStore.papers,
-                    scopedPaper: nil,
-                    annotationStore: annotationStore,
-                    onJumpToAnnotation: { paper, annotation in
-                        showingAllHighlights = false
-                        openPaper(paper, autoPlay: false, initialBlockID: annotation.anchor.start.blockID)
-                    }
-                )
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { showingAllHighlights = false }
-                    }
-                }
-            }
-            .macSheetFrame(minWidth: 600, minHeight: 540, idealWidth: 680, idealHeight: 680)
-        }
         .onChange(of: externalImportTrigger) { _, _ in
             showingFileImporter = true
         }
@@ -461,7 +435,6 @@ struct LibraryView: View {
         }
         .onChange(of: externalDismissSheetTrigger) { _, _ in
             showingSettings = false
-            showingAllHighlights = false
             detailTargetPaper = nil
             collectionTargetPaper = nil
         }
