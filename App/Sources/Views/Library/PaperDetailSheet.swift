@@ -386,7 +386,7 @@ struct PaperDetailSheet: View {
             Button {
                 onManageCollections()
             } label: {
-                Label("Manage Collections…", systemImage: "tag")
+                Label("Manage Collections…", systemImage: "folder")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
                     .contentShape(Rectangle())

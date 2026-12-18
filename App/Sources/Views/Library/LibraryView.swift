@@ -945,7 +945,7 @@ struct LibraryView: View {
                 Button {
                     showingNewCollectionAlert = true
                 } label: {
-                    Label("New Tag", systemImage: "plus")
+                    Label("New Collection", systemImage: "plus")
                         .font(.caption.weight(.medium))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
@@ -989,7 +989,7 @@ struct LibraryView: View {
             detailTargetPaper = paper
         }
 
-        Button("Collections…", systemImage: "tag") {
+        Button("Collections…", systemImage: "folder") {
             collectionTargetPaper = paper
         }
 

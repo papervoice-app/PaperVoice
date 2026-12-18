@@ -82,7 +82,7 @@ struct TopicNodeView: View {
                                 TopicItemCard(libraryStore: libraryStore, paper: paper)
                                     .onTapGesture { onOpenPaper(paper) }
                                     .contextMenu {
-                                        Button("Edit Topics\u{2026}", systemImage: "tag") { editingPaper = paper }
+                                        Button("Edit Topics\u{2026}", systemImage: "square.stack.3d.up") { editingPaper = paper }
                                     }
                                     .accessibilityElement(children: .combine)
                                     .accessibilityAddTraits(.isButton)

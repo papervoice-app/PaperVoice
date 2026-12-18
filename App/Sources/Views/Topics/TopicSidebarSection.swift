@@ -39,7 +39,7 @@ struct TopicSidebarSection<Destination: Hashable>: View {
 
     private func link(_ node: TopicNode) -> some View {
         NavigationLink(value: destination(node.path)) {
-            Label(node.name, systemImage: node.depth == 1 ? "square.stack.3d.up" : "tag")
+            Label(node.name, systemImage: node.depth == 1 ? "square.stack.3d.up" : "square.stack")
         }
         .badge(node.count)
         .hoverEffect(.highlight)

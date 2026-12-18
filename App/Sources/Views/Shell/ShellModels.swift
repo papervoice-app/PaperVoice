@@ -74,7 +74,7 @@ enum SidebarDestination: Hashable, Identifiable, Sendable {
         case .papers: "doc.text"
         case .books: "book.closed"
         case .finished: "checkmark.circle"
-        case .collection: "tag"
+        case .collection: "folder"
         case .highlightsAndNotes: "note.text"
         case .topic: "square.stack.3d.up"
         }

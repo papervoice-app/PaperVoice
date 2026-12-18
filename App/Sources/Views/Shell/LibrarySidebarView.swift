@@ -39,7 +39,7 @@ struct LibrarySidebarView: View {
                     ForEach(libraryStore.collections) { col in
                         let destination = SidebarDestination.collection(col.id)
                         NavigationLink(value: destination) {
-                            Label(col.name, systemImage: "tag")
+                            Label(col.name, systemImage: "folder")
                         }
                         .badge(col.paperIDs.count)
                         .hoverEffect(.highlight)
