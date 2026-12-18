@@ -195,11 +195,7 @@ struct PaperVoiceCommands: Commands {
                 }
                 postReaderCommand(.previousSentence)
             }
-            #if targetEnvironment(macCatalyst)
             .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
-            #else
-            .keyboardShortcut("[", modifiers: .command)
-            #endif
             .disabled(playback.utterances.isEmpty)
 
             Button("Next Sentence", systemImage: "forward.fill") {
@@ -210,28 +206,22 @@ struct PaperVoiceCommands: Commands {
                 }
                 postReaderCommand(.nextSentence)
             }
-            #if targetEnvironment(macCatalyst)
             .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
-            #else
-            .keyboardShortcut("]", modifiers: .command)
-            #endif
             .disabled(playback.utterances.isEmpty)
 
-            #if targetEnvironment(macCatalyst)
             Divider()
 
             Button("Slower", systemImage: "tortoise.fill") {
                 playback.speed = max(0.75, playback.speed - 0.25)
             }
-            .keyboardShortcut("[", modifiers: .command)
+            .keyboardShortcut("-", modifiers: [.command, .option])
             .disabled(playback.utterances.isEmpty || playback.speed <= 0.75)
 
             Button("Faster", systemImage: "hare.fill") {
                 playback.speed = min(2.5, playback.speed + 0.25)
             }
-            .keyboardShortcut("]", modifiers: .command)
+            .keyboardShortcut("=", modifiers: [.command, .option])
             .disabled(playback.utterances.isEmpty || playback.speed >= 2.5)
-            #endif
 
             Divider()
 
@@ -262,7 +252,7 @@ struct PaperVoiceCommands: Commands {
             Button("Highlight Current Sentence", systemImage: "highlighter") {
                 readerActions?.highlightCurrentSentence?()
             }
-            .keyboardShortcut("h", modifiers: .command)
+            .keyboardShortcut("h", modifiers: [.command, .shift])
             .disabled(readerActions?.highlightCurrentSentence == nil || playback.currentUtterance == nil)
         }
     }
