@@ -1318,10 +1318,6 @@ private struct PaperRowView: View {
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 }
 
-                if paper.topics != nil {
-                    TopicChipsView(topics: paper.topics, limit: 2)
-                }
-
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
@@ -1384,11 +1380,12 @@ private struct PaperRowView: View {
                     }
                 }
 
-                HStack(spacing: 8) {
-                    ProgressView(value: progressFraction)
-                        .tint(entry.dominantColor?.color ?? .accentColor)
+                // Unread rows skip the empty progress bar, which keeps the list compact.
+                if progressFraction > 0 {
+                    HStack(spacing: 8) {
+                        ProgressView(value: progressFraction)
+                            .tint(entry.dominantColor?.color ?? .accentColor)
 
-                    if progressFraction > 0 {
                         Text("\(Int((progressFraction * 100).rounded()))%")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
