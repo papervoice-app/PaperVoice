@@ -789,64 +789,7 @@ struct LibraryView: View {
             } else {
                 Section("\(sectionHeaderTitle) (\(displayedPapers.count))") {
                     ForEach(displayedPapers) { paper in
-                        let entry = coverService.entry(for: paper.id)
-                        let fraction = effectiveProgressFraction(for: paper)
-                        let isPlaying = playback.paper?.id == paper.id && playback.isPlaying
-                        let isSelected = isEmbeddedInSplitView && selectedPaperID?.wrappedValue == paper.id
-
-                        Button {
-                            openPaper(paper, autoPlay: false)
-                        } label: {
-                            PaperRowView(
-                                paper: paper,
-                                entry: entry,
-                                progressFraction: fraction,
-                                lastOpened: libraryStore.lastOpenedDate(for: paper),
-                                collections: libraryStore.collections(for: paper.id),
-                                isPlaying: isPlaying
-                            )
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .macOpenInWindowOnDoubleClick(paper.id)
-                        .hoverEffect(.highlight)
-                        .listRowBackground(
-                            isSelected ? Color.accentColor.opacity(0.14) : nil
-                        )
-                        .onDrag {
-                            PaperDragConstants.makeItemProvider(for: paper)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                deletePaper(paper)
-                            } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                        }
-                        .contextMenu {
-                            paperContextMenu(for: paper)
-                        } preview: {
-                            PaperContextPreview(
-                                paper: paper,
-                                entry: entry,
-                                progressFraction: fraction
-                            )
-                        }
-                        .accessibilityAction(named: "Details") {
-                            detailTargetPaper = paper
-                        }
-                        .accessibilityAction(named: "Collections") {
-                            collectionTargetPaper = paper
-                        }
-                        .accessibilityAction(named: "Delete") {
-                            deletePaper(paper)
-                        }
-                        .task(id: coverTaskID(for: paper)) {
-                            await coverService.ensureLoaded(
-                                for: paper,
-                                paperDirectory: libraryStore.paperDirectory(for: paper.id)
-                            )
-                        }
+                        paperListRow(paper)
                     }
                 }
             }
@@ -855,6 +798,69 @@ struct LibraryView: View {
     }
 
     // MARK: - Helpers & Subviews
+
+    /// One row of the paper list. Kept out of `body` so the type checker handles it on its own.
+    @ViewBuilder
+    private func paperListRow(_ paper: Paper) -> some View {
+        let entry = coverService.entry(for: paper.id)
+        let fraction = effectiveProgressFraction(for: paper)
+        let isPlaying = playback.paper?.id == paper.id && playback.isPlaying
+        let isSelected = isEmbeddedInSplitView && selectedPaperID?.wrappedValue == paper.id
+
+        Button {
+            openPaper(paper, autoPlay: false)
+        } label: {
+            PaperRowView(
+                paper: paper,
+                entry: entry,
+                progressFraction: fraction,
+                lastOpened: libraryStore.lastOpenedDate(for: paper),
+                collections: libraryStore.collections(for: paper.id),
+                isPlaying: isPlaying
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .macOpenInWindowOnDoubleClick(paper.id)
+        .hoverEffect(.highlight)
+        .listRowBackground(
+            isSelected ? Color.accentColor.opacity(0.14) : nil
+        )
+        .onDrag {
+            PaperDragConstants.makeItemProvider(for: paper)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                deletePaper(paper)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+        .contextMenu {
+            paperContextMenu(for: paper)
+        } preview: {
+            PaperContextPreview(
+                paper: paper,
+                entry: entry,
+                progressFraction: fraction
+            )
+        }
+        .accessibilityAction(named: "Details") {
+            detailTargetPaper = paper
+        }
+        .accessibilityAction(named: "Collections") {
+            collectionTargetPaper = paper
+        }
+        .accessibilityAction(named: "Delete") {
+            deletePaper(paper)
+        }
+        .task(id: coverTaskID(for: paper)) {
+            await coverService.ensureLoaded(
+                for: paper,
+                paperDirectory: libraryStore.paperDirectory(for: paper.id)
+            )
+        }
+    }
 
     private var dropOverlayView: some View {
         ZStack {
