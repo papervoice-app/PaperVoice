@@ -6,11 +6,13 @@ struct PaperDetailSheet: View {
     @Bindable var libraryStore: LibraryStore
     @Bindable var coverService: CoverService
     @Bindable var playback: PlaybackController
-    let onRead: () -> Void
-    let onListen: () -> Void
+    /// Read and Listen are left out when the sheet is opened from the reader itself.
+    var onRead: (() -> Void)? = nil
+    var onListen: (() -> Void)? = nil
     let onManageCollections: () -> Void
     var onOpenInNewWindow: (() -> Void)? = nil
-    let onDelete: () -> Void
+    /// Delete is left out when the sheet is opened from the reader.
+    var onDelete: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -50,7 +52,9 @@ struct PaperDetailSheet: View {
                 VStack(alignment: .leading, spacing: 20) {
                     heroHeader
 
-                    actionButtons
+                    if onRead != nil || onListen != nil {
+                        actionButtons
+                    }
 
                     if progressFraction > 0 || (entry.metrics?.estimatedMinutes ?? 0) > 0 {
                         progressSection
@@ -172,12 +176,12 @@ struct PaperDetailSheet: View {
     private var actionButtons: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
-                readButton
-                listenButton
+                if onRead != nil { readButton }
+                if onListen != nil { listenButton }
             }
             VStack(spacing: 10) {
-                readButton
-                listenButton
+                if onRead != nil { readButton }
+                if onListen != nil { listenButton }
             }
         }
         .padding(.horizontal, 16)
@@ -186,7 +190,7 @@ struct PaperDetailSheet: View {
     private var readButton: some View {
         Button {
             dismiss()
-            onRead()
+            onRead?()
         } label: {
             Label("Read", systemImage: "book.pages")
                 .font(.headline)
@@ -201,7 +205,7 @@ struct PaperDetailSheet: View {
     private var listenButton: some View {
         Button {
             dismiss()
-            onListen()
+            onListen?()
         } label: {
             Label(
                 isCurrentlyPlaying ? "Pause" : (progressFraction > 0 ? "Resume" : "Listen"),
@@ -428,18 +432,20 @@ struct PaperDetailSheet: View {
                 .hoverEffect(.highlight)
             }
 
-            Divider().padding(.leading, 44)
+            if let onDelete {
+                Divider().padding(.leading, 44)
 
-            Button(role: .destructive) {
-                dismiss()
-                onDelete()
-            } label: {
-                Label("Delete Paper", systemImage: "trash")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .contentShape(Rectangle())
+                Button(role: .destructive) {
+                    dismiss()
+                    onDelete()
+                } label: {
+                    Label("Delete Paper…", systemImage: "trash")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .contentShape(Rectangle())
+                }
+                .hoverEffect(.highlight)
             }
-            .hoverEffect(.highlight)
         }
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)

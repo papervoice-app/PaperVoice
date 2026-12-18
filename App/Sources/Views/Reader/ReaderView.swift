@@ -42,6 +42,9 @@ struct ReaderView: View {
     @State private var showingOutline = false
     @State private var showingAsk = false
     @State private var showingSimilar = false
+    @State private var showingPaperInfo = false
+    @State private var collectionsTargetPaper: Paper?
+    @State private var infoCoverService = CoverService()
     @State private var askSeededBlock: Block?
     @State private var flashedBlockID: String?
     @State private var flashTask: Task<Void, Never>?
@@ -863,37 +866,9 @@ struct ReaderView: View {
                         Button("Similar Papers", systemImage: "sparkles.rectangle.stack") {
                             showingSimilar = true
                         }
-                        Menu("Highlight Color", systemImage: "paintpalette") {
-                            ForEach(AnnotationColor.allCases) { color in
-                                Button {
-                                    annotationStore.activeColor = color
-                                } label: {
-                                    if annotationStore.activeColor == color {
-                                        Label(color.displayName, systemImage: "checkmark")
-                                    } else {
-                                        Text(color.displayName)
-                                    }
-                                }
-                            }
-                            Divider()
-                            Toggle("Underline Style", isOn: $annotationStore.activeStyleIsUnderline)
+                        Button("Paper Info", systemImage: "info.circle") {
+                            showingPaperInfo = true
                         }
-
-                        Toggle(
-                            "Double-Tap Sentence to Highlight",
-                            isOn: $annotationStore.doubleTapSentenceToHighlight
-                        )
-
-                        Button {
-                            annotationStore.togglePencilHighlighterOrEraser()
-                            showToast(annotationStore.isPencilEraserActive ? "Pencil: Eraser" : "Pencil: Highlighter")
-                        } label: {
-                            Label(
-                                annotationStore.isPencilEraserActive ? "Pencil Mode: Eraser" : "Pencil Mode: Highlighter",
-                                systemImage: annotationStore.isPencilEraserActive ? "eraser" : "pencil.tip"
-                            )
-                        }
-
                         Divider()
 
                         if canCollapseAnySection {
@@ -959,6 +934,7 @@ struct ReaderView: View {
                             isSummaryModelAvailable: SectionSummaryService.isModelAvailable
                         )
                         .presentationCompactAdaptation(.popover)
+                        .presentationSizing(.fitted)
                     }
                 }
             }
@@ -1039,6 +1015,24 @@ struct ReaderView: View {
                     }
                 )
                 .presentationCompactAdaptation(.popover)
+            }
+            .sheet(isPresented: $showingPaperInfo) {
+                PaperDetailSheet(
+                    paper: paper,
+                    libraryStore: libraryStore,
+                    coverService: infoCoverService,
+                    playback: playback,
+                    onManageCollections: {
+                        showingPaperInfo = false
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(250))
+                            collectionsTargetPaper = paper
+                        }
+                    }
+                )
+            }
+            .sheet(item: $collectionsTargetPaper) { target in
+                PaperCollectionsSheet(paper: target, libraryStore: libraryStore)
             }
             .sheet(isPresented: $showingSimilar) {
                 SimilarPapersView(paper: paper, libraryStore: libraryStore, linkService: LinkImportService.shared)
@@ -1674,6 +1668,7 @@ struct ReaderView: View {
         if showingOutline { showingOutline = false; return true }
         if showingAppearance { showingAppearance = false; return true }
         if showingSettings { showingSettings = false; return true }
+        if showingPaperInfo { showingPaperInfo = false; return true }
         if showingAsk { showingAsk = false; return true }
         if showingFindBar { closeFindBar(); return true }
         if multiBlockStart != nil { multiBlockStart = nil; return true }
@@ -2208,65 +2203,96 @@ private struct ReaderAppearancePopover: View {
     let isSummaryModelAvailable: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Appearance")
-                .font(.headline)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Appearance")
+                    .font(.headline)
 
-            ReaderThemePicker(selection: $preferences.theme, dimLight: $preferences.dimLight)
+                ReaderThemePicker(selection: $preferences.theme, dimLight: $preferences.dimLight)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Font Size")
-                    Spacer()
-                    Text("\(Int(preferences.fontSize)) pt")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Font Size")
+                        Spacer()
+                        Text("\(Int(preferences.fontSize)) pt")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
+
+                    Slider(value: $preferences.fontSize, in: 14 ... 28, step: 1)
                 }
-                .font(.subheadline)
 
-                Slider(value: $preferences.fontSize, in: 14 ... 28, step: 1)
-            }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Line Spacing")
+                        Spacer()
+                        Text("\(Int(preferences.lineSpacing)) pt")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Line Spacing")
-                    Spacer()
-                    Text("\(Int(preferences.lineSpacing)) pt")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                    Slider(value: $preferences.lineSpacing, in: 2 ... 14, step: 1)
                 }
-                .font(.subheadline)
 
-                Slider(value: $preferences.lineSpacing, in: 2 ... 14, step: 1)
-            }
+                Divider()
 
-            Divider()
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle("Dim Other Paragraphs", isOn: $preferences.focusMode)
+                        .font(.subheadline)
 
-            VStack(alignment: .leading, spacing: 10) {
-                Toggle("Dim Other Paragraphs", isOn: $preferences.focusMode)
-                    .font(.subheadline)
-
-                Text("While listening, fade everything except the paragraph being read")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, -6)
-
-                Toggle("Double-Tap Sentence to Highlight", isOn: $annotationStore.doubleTapSentenceToHighlight)
-                    .font(.subheadline)
-
-                Toggle("Show Summaries", isOn: $preferences.showSummaries)
-                    .font(.subheadline)
-                    .disabled(!isSummaryModelAvailable)
-
-                if !isSummaryModelAvailable {
-                    Text("Requires Apple Intelligence on supported devices")
+                    Text("While listening, fade everything except the paragraph being read")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.top, -6)
+
+                    Toggle("Show Summaries", isOn: $preferences.showSummaries)
+                        .font(.subheadline)
+                        .disabled(!isSummaryModelAvailable)
+
+                    if !isSummaryModelAvailable {
+                        Text("Requires Apple Intelligence on supported devices")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, -6)
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Annotations")
+                        .font(.headline)
+
+                    Picker("Highlight Color", selection: $annotationStore.activeColor) {
+                        ForEach(AnnotationColor.allCases) { color in
+                            Text(color.displayName).tag(color)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .font(.subheadline)
+
+                    Toggle("Underline Style", isOn: $annotationStore.activeStyleIsUnderline)
+                        .font(.subheadline)
+
+                    Toggle("Double-Tap Sentence to Highlight", isOn: $annotationStore.doubleTapSentenceToHighlight)
+                        .font(.subheadline)
+
+                    Button {
+                        annotationStore.togglePencilHighlighterOrEraser()
+                    } label: {
+                        Label(
+                            annotationStore.isPencilEraserActive ? "Pencil Mode: Eraser" : "Pencil Mode: Highlighter",
+                            systemImage: annotationStore.isPencilEraserActive ? "eraser" : "pencil.tip"
+                        )
+                        .font(.subheadline)
+                    }
                 }
             }
+            .padding()
         }
-        .padding()
+        .scrollBounceBehavior(.basedOnSize)
         .frame(width: 280)
     }
 }
