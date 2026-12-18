@@ -700,9 +700,9 @@ struct ReaderView: View {
                     }
                     .padding(.bottom, 8)
                 }
-                // The player sits in the content's bottom inset rather than over it, so the last
-                // lines scroll clear of it and come to rest above it.
-                .safeAreaInset(edge: .bottom, spacing: 0) {
+                // The player is a bottom safe-area bar rather than an overlay: the last lines come
+                // to rest above it, and the scroll edge effect masks text that passes beneath.
+                .safeAreaBar(edge: .bottom, spacing: 0) {
                     GlassEffectContainer(spacing: 8) {
                     VStack(spacing: 8) {
                         MiniPlayerBar(playback: playback)
