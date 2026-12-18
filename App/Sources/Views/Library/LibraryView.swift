@@ -299,7 +299,7 @@ struct LibraryView: View {
                 Button {
                     showingFileImporter = true
                 } label: {
-                    Label("Import Files…", systemImage: "doc.badge.plus")
+                    Label("Import Documents…", systemImage: "doc.badge.plus")
                 }
                 Button {
                     addFromLinkText = ""
@@ -308,7 +308,7 @@ struct LibraryView: View {
                     Label("Add from Link…", systemImage: "link")
                 }
             } label: {
-                Label("Import", systemImage: "plus")
+                Label("Add", systemImage: "plus")
             } primaryAction: {
                 showingFileImporter = true
             }
@@ -1095,7 +1095,7 @@ struct LibraryView: View {
             }
         } actions: {
             if !searching && activeCollectionID == nil && libraryFilter != .finished && libraryFilter != .continueReading {
-                Button("Import Documents") {
+                Button("Import Documents…") {
                     showingFileImporter = true
                 }
                 .buttonStyle(.borderedProminent)

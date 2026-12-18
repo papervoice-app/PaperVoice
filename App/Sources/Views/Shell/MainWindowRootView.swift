@@ -461,7 +461,7 @@ private struct NoPaperSelectedDetailView: View {
                 }
             } actions: {
                 if !hasAnyPapers {
-                    Button("Import Documents", action: onImport)
+                    Button("Import Documents…", action: onImport)
                         .buttonStyle(.borderedProminent)
                 }
             }
