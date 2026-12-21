@@ -2,20 +2,23 @@ import SwiftUI
 
 struct MiniPlayerBar: View {
     @Bindable var playback: PlaybackController
+    var onJumpToCurrent: (() -> Void)? = nil
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @ScaledMetric(relativeTo: .title) private var playButtonSize: CGFloat = 34
+    @State private var scrubFraction: Double?
 
     private let speedPresets: [Double] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5]
 
+    private var displayedFraction: Double {
+        min(1, max(0, scrubFraction ?? playback.progressFraction))
+    }
+
     var body: some View {
         VStack(spacing: 8) {
-            ProgressView(value: playback.progressFraction)
-                .progressViewStyle(.linear)
-                .accessibilityLabel("Playback progress")
-                .accessibilityValue("\(Int((playback.progressFraction * 100).rounded())) percent")
+            progressTrack
 
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 8) {
@@ -40,8 +43,61 @@ struct MiniPlayerBar: View {
         .padding(.bottom, 6)
     }
 
+    /// Slim scrubbable progress track with a draggable thumb (avoids the oversized non-interactive linear
+    /// ProgressView inside Liquid Glass on iOS 26 / Catalyst).
+    private var progressTrack: some View {
+        GeometryReader { geo in
+            let width = max(geo.size.width, 1)
+            let isScrubbing = scrubFraction != nil
+            let trackHeight: CGFloat = isScrubbing ? 6 : 4
+            let thumbSize: CGFloat = isScrubbing ? 14 : 10
+            let thumbCenterX = min(max(thumbSize / 2, width * displayedFraction), width - thumbSize / 2)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.14))
+                    .frame(height: trackHeight)
+                Capsule()
+                    .fill(Color.accentColor)
+                    .frame(width: max(trackHeight, width * displayedFraction), height: trackHeight)
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: thumbSize, height: thumbSize)
+                    .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
+                    .position(x: thumbCenterX, y: geo.size.height / 2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard !playback.utterances.isEmpty else { return }
+                        scrubFraction = min(1, max(0, value.location.x / width))
+                    }
+                    .onEnded { value in
+                        defer { scrubFraction = nil }
+                        guard !playback.utterances.isEmpty else { return }
+                        let fraction = min(1, max(0, value.location.x / width))
+                        let target = Int((fraction * Double(max(playback.utterances.count - 1, 0))).rounded())
+                        playback.jumpToUtterance(at: target, autoPlay: playback.isPlaying)
+                        onJumpToCurrent?()
+                    }
+            )
+            .animation(.easeOut(duration: 0.12), value: isScrubbing)
+        }
+        .frame(height: 24)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Playback progress")
+        .accessibilityValue("\(Int((displayedFraction * 100).rounded())) percent")
+    }
+
     private var statusText: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let displayIndex: Int = {
+            if let scrubFraction, !playback.utterances.isEmpty {
+                return Int((scrubFraction * Double(max(playback.utterances.count - 1, 0))).rounded()) + 1
+            }
+            return playback.currentUtteranceIndex + 1
+        }()
+        let content = VStack(alignment: .leading, spacing: 2) {
             Text(playback.currentSectionTitle ?? playback.paper?.title ?? "Ready")
                 .font(.caption.weight(.semibold))
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -52,7 +108,7 @@ struct MiniPlayerBar: View {
                 } else if playback.utterances.isEmpty {
                     Text("No speakable text")
                 } else {
-                    Text("\(playback.currentUtteranceIndex + 1) / \(playback.utterances.count)")
+                    Text("\(displayIndex) / \(playback.utterances.count)")
                         .monospacedDigit()
                 }
                 if playback.isSynthesizing {
@@ -63,10 +119,21 @@ struct MiniPlayerBar: View {
             .font(.caption2)
             .foregroundStyle(.secondary)
         }
+        .contentShape(Rectangle())
+
+        return Group {
+            if let onJumpToCurrent, !playback.utterances.isEmpty {
+                Button(action: onJumpToCurrent) { content }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Scrolls to the current sentence")
+            } else {
+                content
+            }
+        }
     }
 
     private var controlsRow: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             Menu {
                 Button("Previous Section", systemImage: "backward.end") {
                     playback.previousSection()
@@ -77,9 +144,10 @@ struct MiniPlayerBar: View {
             } label: {
                 Image(systemName: "list.bullet.below.rectangle")
                     .font(.body)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: 38, minHeight: 38)
                     .contentShape(Rectangle())
             }
+            .menuStyle(.borderlessButton)
             .hoverEffect(.highlight)
             .accessibilityLabel("Section navigation")
 
@@ -88,9 +156,10 @@ struct MiniPlayerBar: View {
             } label: {
                 Image(systemName: "backward.fill")
                     .font(.body)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+                    .frame(minWidth: 38, minHeight: 38)
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
             .disabled(playback.utterances.isEmpty)
             .hoverEffect(.highlight)
             .accessibilityLabel("Previous sentence")
@@ -101,9 +170,11 @@ struct MiniPlayerBar: View {
                 Image(systemName: playback.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                     .font(.system(size: min(playButtonSize, 42)))
                     .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(Color.accentColor)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Circle())
             }
+            .buttonStyle(.plain)
             .disabled(playback.utterances.isEmpty || playback.isBuildingScript)
             .hoverEffect(.highlight)
             .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
@@ -113,9 +184,10 @@ struct MiniPlayerBar: View {
             } label: {
                 Image(systemName: "forward.fill")
                     .font(.body)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+                    .frame(minWidth: 38, minHeight: 38)
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
             .disabled(playback.utterances.isEmpty)
             .hoverEffect(.highlight)
             .accessibilityLabel("Next sentence")
@@ -136,12 +208,13 @@ struct MiniPlayerBar: View {
             } label: {
                 Text(formatSpeed(playback.speed))
                     .font(.caption.monospacedDigit().weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
                     .background(Capsule().fill(Color.secondary.opacity(0.18)))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+                    .frame(minWidth: 44, minHeight: 38)
+                    .contentShape(Capsule())
             }
+            .menuStyle(.borderlessButton)
             .hoverEffect(.highlight)
             .accessibilityLabel("Playback speed")
             .accessibilityValue(formatSpeed(playback.speed))

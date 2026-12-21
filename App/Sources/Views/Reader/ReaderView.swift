@@ -62,7 +62,7 @@ struct ReaderView: View {
     @State private var didInferPages = false
     @State private var followNonce = 0
     @State private var isAutoScrollPaused = false
-    @State private var fallbackBannerDismissed = false
+    @AppStorage("reader.fallbackBannerDismissed") private var fallbackBannerDismissed = false
     @State private var didAutoStart = false
 
     // Annotations & Search UI State
@@ -235,6 +235,27 @@ struct ReaderView: View {
         }
         if loaded { return playback.progressFraction }
         return libraryStore.progressFraction(for: paper)
+    }
+
+    @ViewBuilder
+    private func bottomPlayerBar(proxy: ScrollViewProxy) -> some View {
+        GlassEffectContainer(spacing: 8) {
+            VStack(spacing: 8) {
+                MiniPlayerBar(playback: playback) {
+                    if playback.paper?.id == paper.id, let blockID = playback.currentBlockID {
+                        isAutoScrollPaused = false
+                        let didExpand = expandSectionsContaining(blockID: blockID, includeSelfIfHeading: true)
+                        scrollToBlock(blockID, anchor: .center, proxy: proxy, didExpand: didExpand)
+                    }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+
+                if isFullScreen {
+                    focusFooter(proxy: proxy)
+                        .transition(.opacity)
+                }
+            }
+        }
     }
 
     private func focusFooterText(fraction overrideFraction: Double? = nil) -> String {
@@ -703,17 +724,7 @@ struct ReaderView: View {
                 // The player is a bottom safe-area bar rather than an overlay: the last lines come
                 // to rest above it, and the scroll edge effect masks text that passes beneath.
                 .safeAreaBar(edge: .bottom, spacing: 0) {
-                    GlassEffectContainer(spacing: 8) {
-                    VStack(spacing: 8) {
-                        MiniPlayerBar(playback: playback)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-
-                        if isFullScreen {
-                            focusFooter(proxy: proxy)
-                                .transition(.opacity)
-                        }
-                    }
-                    }
+                    bottomPlayerBar(proxy: proxy)
                 }
                 .background(
                     PencilInteractionBridgeView(

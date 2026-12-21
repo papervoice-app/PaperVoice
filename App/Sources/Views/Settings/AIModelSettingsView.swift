@@ -113,7 +113,7 @@ struct AIModelSettingsView: View {
             case .downloading(let fraction):
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Downloading")
+                        Text("Downloading \(modelStore.downloadingModel?.displayName ?? "model")…")
                         Spacer()
                         Text(fraction, format: .percent.precision(.fractionLength(0)))
                             .foregroundStyle(.secondary)
@@ -146,10 +146,31 @@ struct AIModelSettingsView: View {
                         }
                     }
                 }
+                ForEach([OnDeviceEquationModel.glmOCR, .uzhiLuma], id: \.self) { candidate in
+                    let alreadyInstalled = modelStore.installedModels.contains { $0.model == candidate }
+                    if !alreadyInstalled {
+                        Button {
+                            modelStore.downloadModel(candidate)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Download \(candidate.displayName)")
+                                        .font(.body)
+                                    Text(candidate == .glmOCR
+                                         ? "Recommended for equation images · \(candidate.approximateSize)"
+                                         : "#1 OmniDocBench v1.6 · Apache 2.0 · \(candidate.approximateSize)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "arrow.down.circle")
+                                    .foregroundStyle(.tint)
+                            }
+                        }
+                    }
+                }
                 if modelStore.isInstalled {
                     Button("Delete Model", role: .destructive) { confirmDeleteModel = true }
-                } else if modelStore.canDownload {
-                    Button("Download Model") { modelStore.startDownload() }
                 }
             }
             if let message = modelStore.errorMessage {
@@ -160,9 +181,9 @@ struct AIModelSettingsView: View {
             Text("On-device equation model")
         } footer: {
             if let active = modelStore.activeEntry {
-                Text("\(active.model.displayName) reads equations without a network connection. It uses \(active.model.memoryNote) of memory while it works and is unloaded when idle.")
+                Text("\(active.model.displayName) reads equations offline. It uses \(active.model.memoryNote) of memory while running and unloads when idle. You can also drop another model folder into PaperVoice > Import.")
             } else {
-                Text("Put a model folder in PaperVoice > Import in the Files app, then reopen this screen. Recommended for equations: GLM-OCR (GLM-OCR-4bit, ~1.25 GB) or Uzhi-OCR Luma 3.1 (Uzhi-OCR-Luma-3.1, ~1.7 GB, Apache 2.0). Legacy MinerU2.5-Pro-4bit is still supported.")
+                Text("Models download once from Hugging Face and stay on this device. You can also install manually by putting a model folder (GLM-OCR-4bit, Uzhi-OCR-Luma-3.1, or legacy MinerU2.5-Pro-4bit) in PaperVoice > Import.")
             }
         }
     }

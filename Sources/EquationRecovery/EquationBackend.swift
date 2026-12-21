@@ -122,10 +122,86 @@ public enum OnDeviceEquationModel: String, Codable, CaseIterable, Sendable {
         case .glmOCR:
             "Formula Recognition:"
         case .uzhiLuma:
-            "Transcribe the mathematical formula in the image as valid LaTeX. Output only the LaTeX expression."
+            """
+            Recognize and transcribe every mathematical expression in the image as LaTeX. Directly output the formula content.
+
+            Rules:
+            1. Preserve every visible symbol, operator, delimiter, superscript, subscript, accent, matrix row, alignment, and line break without translation, paraphrasing, correction, completion, or omission.
+            2. Wrap each standalone or display expression as `$$ ... $$`.
+            3. If multiple standalone expressions are visible, output one `$$ ... $$` block per expression in natural reading order, separated by a single line break.
+            4. Use one decoded backslash for a LaTeX command and two decoded backslashes for a LaTeX row break. JSON serialization may escape these backslashes on disk, but the decoded target must retain valid LaTeX semantics.
+            5. Output formula content only. Do not output prose, explanations, translations, Markdown code fences, HTML, document-level table markup, or JSON.
+            """
         case .mineru:
             "\nFormula Recognition:"
         }
+    }
+
+    /// Files to fetch directly from Hugging Face for one-tap in-app installation.
+    public struct DownloadFile: Sendable, Equatable {
+        public let filename: String
+        public let expectedBytes: Int64
+        public let sha256: String?
+
+        public init(filename: String, expectedBytes: Int64, sha256: String? = nil) {
+            self.filename = filename
+            self.expectedBytes = expectedBytes
+            self.sha256 = sha256
+        }
+    }
+
+    /// Verified Hugging Face files for direct in-app download (empty for legacy MinerU).
+    public var downloadFiles: [DownloadFile] {
+        switch self {
+        case .glmOCR:
+            [
+                DownloadFile(filename: "config.json", expectedBytes: 2_080),
+                DownloadFile(filename: "generation_config.json", expectedBytes: 165),
+                DownloadFile(filename: "preprocessor_config.json", expectedBytes: 367),
+                DownloadFile(filename: "processor_config.json", expectedBytes: 597),
+                DownloadFile(filename: "tokenizer.json", expectedBytes: 6_838_609),
+                DownloadFile(filename: "tokenizer_config.json", expectedBytes: 1_066),
+                DownloadFile(filename: "model.safetensors.index.json", expectedBytes: 55_990),
+                DownloadFile(filename: "model.safetensors", expectedBytes: 1_247_191_941),
+            ]
+        case .uzhiLuma:
+            [
+                DownloadFile(
+                    filename: "config.json",
+                    expectedBytes: 2_486,
+                    sha256: "fd17d11b743352d8a45d90fda49ed6e83dcf43e10100478cd9f703d841d65d5c"
+                ),
+                DownloadFile(
+                    filename: "generation_config.json",
+                    expectedBytes: 125,
+                    sha256: "32adfa185e39bfd1ef206110d82574529a0c675ed8a682027a0bab8ce1ccbd01"
+                ),
+                DownloadFile(
+                    filename: "preprocessor_config.json",
+                    expectedBytes: 390,
+                    sha256: "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
+                ),
+                DownloadFile(filename: "tokenizer.json", expectedBytes: 12_807_982),
+                DownloadFile(filename: "tokenizer_config.json", expectedBytes: 16_709),
+                DownloadFile(filename: "vocab.json", expectedBytes: 6_722_759),
+                DownloadFile(
+                    filename: "merges.txt",
+                    expectedBytes: 3_353_259,
+                    sha256: "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"
+                ),
+                DownloadFile(
+                    filename: "model.safetensors",
+                    expectedBytes: 1_706_030_496,
+                    sha256: "7331a900872c7b0a0a2f7c6f709b29c48f96abd12433f37b3572596d29492efb"
+                ),
+            ]
+        case .mineru:
+            []
+        }
+    }
+
+    public var totalDownloadBytes: Int64 {
+        downloadFiles.reduce(0) { $0 + $1.expectedBytes }
     }
 
     /// Target raster DPI before feeding the image processor. Modern sub-1B OCR VLMs keep 216 DPI so tiny

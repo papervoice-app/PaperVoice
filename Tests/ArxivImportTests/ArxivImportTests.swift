@@ -455,6 +455,38 @@ struct ArxivImportTests {
         }
     }
 
+    @Test func unorderedListStripsGenericLaTeXMLBullets() throws {
+        let html = """
+        <!doctype html><html><head><title>Bullets</title></head><body>
+        <article class="ltx_document">
+        <h1 class="ltx_title ltx_title_document">Bullets</h1>
+        <section class="ltx_section"><h2 class="ltx_title ltx_title_section">Intro</h2>
+        <ul class="ltx_itemize">
+        <li class="ltx_item"><span class="ltx_tag ltx_tag_item">•</span> <div class="ltx_para"><p class="ltx_p"><span class="ltx_text ltx_font_bold">RQ1:</span> first item.</p></div></li>
+        <li class="ltx_item"><span class="ltx_tag ltx_tag_item">–</span> <div class="ltx_para"><p class="ltx_p">second item.</p></div></li>
+        <li class="ltx_item"><span class="ltx_tag ltx_tag_item">-</span> <div class="ltx_para"><p class="ltx_p">third item.</p></div></li>
+        </ul>
+        </section></article></body></html>
+        """
+        let paper = try LaTeXMLParser.parse(
+            html: html,
+            baseURL: URL(string: "https://arxiv.org/html/0000.00001")!,
+            arxivID: "0000.00001"
+        )
+        let listItems: [[Inline]] = paper.blocks.flatMap { block -> [[Inline]] in
+            if case .list(ordered: false, let items) = block.kind { return items }
+            return []
+        }
+        #expect(listItems.count == 3)
+        #expect(listItems[0].displayText.hasPrefix("RQ1:"))
+        #expect(listItems[1].displayText.hasPrefix("second item."))
+        #expect(listItems[2].displayText.hasPrefix("third item."))
+        for item in listItems {
+            let trimmed = item.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
+            #expect(!["•", "·", "-", "–", "—"].contains(String(trimmed.prefix(1))))
+        }
+    }
+
     // MARK: - Test PDF & URLProtocol Helpers
 
     private func makePDF(at url: URL, text: String, subject: String?) throws {

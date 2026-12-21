@@ -731,7 +731,7 @@ struct LibraryView: View {
                 }
             }
             .padding(.top, 8)
-            .padding(.bottom, 24)
+            .padding(.bottom, 96)
         }
         .background(Color(.systemGroupedBackground))
     }

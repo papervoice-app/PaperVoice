@@ -45,10 +45,12 @@ final class ModelStore: NSObject {
     private(set) var isInstalled = false
     private(set) var installedBytes: Int64 = 0
     private(set) var activity: Activity = .idle
+    private(set) var downloadingModel: OnDeviceEquationModel?
     /// Last problem, in plain words. Cleared when a new attempt starts.
     private(set) var errorMessage: String?
 
     var canDownload: Bool { Self.downloadURL != nil && Self.downloadSHA256 != nil }
+    @ObservationIgnored private var hfDownloadTask: Task<Void, Never>?
 
     /// The active installed model entry, or nil when none are installed.
     var activeEntry: InstalledModel? {
@@ -231,9 +233,108 @@ final class ModelStore: NSObject {
     }
 
     func cancelDownload() {
+        hfDownloadTask?.cancel()
+        hfDownloadTask = nil
         downloadTask?.cancel()
         downloadTask = nil
+        downloadingModel = nil
         if case .downloading = activity { activity = .idle }
+    }
+
+    /// Downloads all required files for `model` directly from Hugging Face into `Application Support/Models/<folder>`.
+    func downloadModel(_ model: OnDeviceEquationModel) {
+        let files = model.downloadFiles
+        guard !files.isEmpty, activity == .idle else { return }
+        errorMessage = nil
+        downloadingModel = model
+        activity = .downloading(0)
+
+        let totalExpected = max(1, model.totalDownloadBytes)
+        let folderName = model.defaultFolderName
+        let repoID = model.huggingFaceID
+        let destination = Self.modelsRoot.appendingPathComponent(folderName, isDirectory: true)
+
+        hfDownloadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let staging = Self.modelsRoot.appendingPathComponent(".hf-staging-\(UUID().uuidString)", isDirectory: true)
+            defer {
+                try? FileManager.default.removeItem(at: staging)
+                self.hfDownloadTask = nil
+                self.downloadingModel = nil
+            }
+            do {
+                let fm = FileManager.default
+                try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+                Self.excludeFromBackup(Self.modelsRoot)
+
+                var completedBytes: Int64 = 0
+                for file in files {
+                    try Task.checkCancellation()
+                    guard let url = URL(string: "https://huggingface.co/\(repoID)/resolve/main/\(file.filename)") else {
+                        throw ModelInstallError.incompleteModel
+                    }
+                    let tempURL = try await self.downloadFile(url, expectedBytes: file.expectedBytes, baseBytes: completedBytes, totalBytes: totalExpected)
+                    if let expectedSHA = file.sha256 {
+                        let actualSHA = try await Task.detached(priority: .utility) {
+                            try Self.sha256Hex(of: tempURL)
+                        }.value
+                        if actualSHA != expectedSHA.lowercased() {
+                            try? fm.removeItem(at: tempURL)
+                            throw ModelInstallError.checksumMismatch
+                        }
+                    }
+                    let destFile = staging.appendingPathComponent(file.filename)
+                    try? fm.removeItem(at: destFile)
+                    try fm.moveItem(at: tempURL, to: destFile)
+                    completedBytes += file.expectedBytes
+                    self.activity = .downloading(min(1, Double(completedBytes) / Double(totalExpected)))
+                }
+
+                guard OnDeviceEquationModel.isValidModelDirectory(staging) else {
+                    throw ModelInstallError.incompleteModel
+                }
+                self.activity = .installing
+                await MinerUEquationRecognizer.shared.unload()
+                try Self.place(folder: staging, move: true, at: destination)
+                self.selectedFolderName = folderName
+                UserDefaults.standard.set(folderName, forKey: Self.selectedFolderKey)
+                self.activity = .idle
+                self.refresh()
+                modelLog.info("equation model downloaded from Hugging Face: \(model.displayName, privacy: .public)")
+            } catch is CancellationError {
+                self.activity = .idle
+            } catch {
+                self.activity = .idle
+                self.errorMessage = (error as? ModelInstallError)?.errorDescription ?? "Could not download \(model.displayName): \(error.localizedDescription)"
+                modelLog.error("equation model download failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
+    private func downloadFile(_ url: URL, expectedBytes: Int64, baseBytes: Int64, totalBytes: Int64) async throws -> URL {
+        let holder = DownloadHolder()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let delegate = FileProgressDelegate(
+                    expectedBytes: expectedBytes,
+                    baseBytes: baseBytes,
+                    totalBytes: totalBytes,
+                    continuation: continuation
+                ) { [weak self] fraction in
+                    Task { @MainActor in
+                        guard let self, case .downloading = self.activity else { return }
+                        self.activity = .downloading(fraction)
+                    }
+                }
+                let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+                let task = session.downloadTask(with: url)
+                delegate.session = session
+                holder.set(task: task, session: session)
+                task.resume()
+            }
+        } onCancel: {
+            holder.cancel()
+        }
     }
 
     /// Reconnects to a download that kept running while the app was not. Called from the background-session event.
@@ -369,6 +470,99 @@ extension ModelStore: URLSessionDownloadDelegate {
         Task { @MainActor in
             self.activity = .idle
             self.errorMessage = "The download failed: \(error.localizedDescription)"
+        }
+    }
+}
+
+private final class DownloadHolder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionDownloadTask?
+    private var session: URLSession?
+    private var cancelled = false
+
+    func set(task: URLSessionDownloadTask, session: URLSession) {
+        lock.lock()
+        self.task = task
+        self.session = session
+        let shouldCancel = cancelled
+        lock.unlock()
+        if shouldCancel {
+            task.cancel()
+            session.invalidateAndCancel()
+        }
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let t = task
+        let s = session
+        lock.unlock()
+        t?.cancel()
+        s?.invalidateAndCancel()
+    }
+}
+
+private final class FileProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let expectedBytes: Int64
+    private let baseBytes: Int64
+    private let totalBytes: Int64
+    private let onProgress: @Sendable (Double) -> Void
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<URL, Error>?
+    weak var session: URLSession?
+
+    init(
+        expectedBytes: Int64,
+        baseBytes: Int64,
+        totalBytes: Int64,
+        continuation: CheckedContinuation<URL, Error>,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) {
+        self.expectedBytes = expectedBytes
+        self.baseBytes = baseBytes
+        self.totalBytes = totalBytes
+        self.continuation = continuation
+        self.onProgress = onProgress
+    }
+
+    private func finish(_ result: Result<URL, Error>) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        let sess = session
+        session = nil
+        lock.unlock()
+        sess?.finishTasksAndInvalidate()
+        cont?.resume(with: result)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        let cap = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : expectedBytes
+        let clamped = min(totalBytesWritten, max(cap, 1))
+        let fraction = min(1, Double(baseBytes + clamped) / Double(max(totalBytes, 1)))
+        onProgress(fraction)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            finish(.failure(URLError(.badServerResponse)))
+            return
+        }
+        let tempDir = FileManager.default.temporaryDirectory
+        let kept = tempDir.appendingPathComponent("pv-hf-\(UUID().uuidString).part")
+        do {
+            try FileManager.default.moveItem(at: location, to: kept)
+            finish(.success(kept))
+        } catch {
+            finish(.failure(error))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            finish(.failure(error))
         }
     }
 }

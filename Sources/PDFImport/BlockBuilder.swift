@@ -1310,11 +1310,11 @@ enum BlockBuilder {
     }
 
     private static func isBulletStart(_ t: String) -> Bool {
-        t.range(of: #"^(?:[•◦▪‣]|–\s+|-\s+)"#, options: .regularExpression) != nil
+        t.range(of: #"^(?:[•·∙◦▪‣●○■□⁃∗]|–\s+|-\s+)"#, options: .regularExpression) != nil
     }
 
     private static func isBulletOrOrderedStart(_ t: String) -> Bool {
-        t.range(of: #"^(?:[•◦▪‣]|–\s+|-\s+|\d{1,2}\.\s+|\(\d{1,2}\)\s+)"#, options: .regularExpression) != nil
+        t.range(of: #"^(?:[•·∙◦▪‣●○■□⁃∗]|–\s+|-\s+|\d{1,2}\.\s+|\(\d{1,2}\)\s+)"#, options: .regularExpression) != nil
     }
 
     /// Rejoins a paragraph that a column or page break cut mid-sentence (often with a footnote,
@@ -1434,7 +1434,7 @@ enum BlockBuilder {
 
     private static func stripListMarker(_ line: ExtractedLine) -> ExtractedLine {
         let t = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let m = t.range(of: #"^(?:[•◦▪‣]|–\s+|-\s+|\d{1,2}\.\s+|\(\d{1,2}\)\s+)\s*"#, options: .regularExpression) else {
+        guard let m = t.range(of: #"^(?:[•·∙◦▪‣●○■□⁃∗]|–\s+|-\s+|\d{1,2}\.\s+|\(\d{1,2}\)\s+)\s*"#, options: .regularExpression) else {
             return line
         }
         let dropCount = t.distance(from: t.startIndex, to: m.upperBound)

@@ -145,8 +145,11 @@ private actor Sink {
         #expect(OnDeviceEquationModel.glmOCR.systemPrompt == nil)
 
         #expect(OnDeviceEquationModel.uzhiLuma.recognizerID == "uzhi-luma-3.1")
-        #expect(OnDeviceEquationModel.uzhiLuma.formulaPrompt.contains("Transcribe the mathematical formula"))
+        #expect(OnDeviceEquationModel.uzhiLuma.formulaPrompt.contains("Recognize and transcribe every mathematical expression"))
         #expect(OnDeviceEquationModel.uzhiLuma.systemPrompt == nil)
+        #expect(!OnDeviceEquationModel.glmOCR.downloadFiles.isEmpty)
+        #expect(!OnDeviceEquationModel.uzhiLuma.downloadFiles.isEmpty)
+        #expect(OnDeviceEquationModel.mineru.downloadFiles.isEmpty)
 
         #expect(OnDeviceEquationModel.mineru.recognizerID == "mineru")
         #expect(OnDeviceEquationModel.mineru.formulaPrompt == "\nFormula Recognition:")

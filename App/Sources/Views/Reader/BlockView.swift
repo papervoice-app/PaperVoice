@@ -298,11 +298,15 @@ struct BlockView: View {
         case .list(let ordered, let items):
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(items.enumerated()), id: \.offset) { idx, itemInlines in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(ordered ? "\(idx + 1)." : "•")
-                            .font(.system(size: fontSize, weight: .medium, design: .serif))
-                            .foregroundStyle(theme.mutedTextColor)
-                            .frame(minWidth: ordered ? 22 : 12, alignment: .trailing)
+                    // Avoid double bullets on already-imported papers whose item text still carries a literal bullet.
+                    let hasLeadingBullet = !ordered && Self.startsWithBullet(itemInlines)
+                    HStack(alignment: .firstTextBaseline, spacing: hasLeadingBullet ? 0 : 8) {
+                        if !hasLeadingBullet {
+                            Text(ordered ? "\(idx + 1)." : "•")
+                                .font(.system(size: fontSize, weight: .medium, design: .serif))
+                                .foregroundStyle(theme.mutedTextColor)
+                                .frame(minWidth: ordered ? 22 : 12, alignment: .trailing)
+                        }
 
                         ParagraphView(
                             inlines: itemInlines,
@@ -327,6 +331,7 @@ struct BlockView: View {
                         )
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .padding(.leading, 4)
                 }
             }
 
@@ -546,6 +551,18 @@ struct BlockView: View {
             RoundedRectangle(cornerRadius: 6)
                 .fill(headingBg)
         )
+    }
+
+    private static let leadingBulletCharacters = Set("•·∙◦▪‣●○■□⁃∗")
+
+    private static func startsWithBullet(_ inlines: [Inline]) -> Bool {
+        let leading = inlines.displayText.drop(while: { $0.isWhitespace })
+        guard let first = leading.first else { return false }
+        if leadingBulletCharacters.contains(first) { return true }
+        if (first == "-" || first == "–" || first == "—"), leading.dropFirst().first?.isWhitespace == true {
+            return true
+        }
+        return false
     }
 
     private func nonHyphenatedHeadingText(_ string: String) -> Text {

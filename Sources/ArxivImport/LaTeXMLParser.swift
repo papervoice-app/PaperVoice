@@ -449,12 +449,17 @@ final class LaTeXMLParser {
         _ = appendBlock(.list(ordered: ordered, items: items), role: role, sourceElement: listElement)
     }
 
+    private static let genericListBullets: Set<String> = [
+        "•", "·", "∙", "◦", "▪", "‣", "●", "○", "■", "□", "⁃", "∗", "-", "–", "—",
+    ]
+
     private func parseListItem(_ li: Element) -> [Inline] {
         guard let clone = li.copy() as? Element else { return [] }
-        if let tagSpan = try? clone.select("> .ltx_tag_item, > .ltx_tag").first() {
+        // Match direct children directly: SwiftSoup's `>` selector fails on detached copied elements.
+        if let tagSpan = clone.children().array().first(where: { $0.hasClass("ltx_tag_item") || $0.hasClass("ltx_tag") }) {
             let tagText = normalizeDisplayText((try? tagSpan.text()) ?? "")
-            // Strip generic bullets or pure numbering markers when `ordered` already conveys order.
-            if tagText.isEmpty || tagText == "•" || tagText == "-" || tagText == "–" {
+            // Strip generic bullets when the list renderer draws its own marker.
+            if tagText.isEmpty || Self.genericListBullets.contains(tagText) {
                 try? tagSpan.remove()
             } else {
                 _ = try? tagSpan.after(TextNode(" ", nil))

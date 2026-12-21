@@ -209,15 +209,41 @@ final class CoverService {
             }
         }
 
-        // 2. Render PDF page 1 on white background
+        // 2. Render PDF page 1 on white background; fall back to a typographic cover if page 1 is nearly blank (e.g. a half-title).
         let pdfURL = paperDirectory.appendingPathComponent("original.pdf")
         if fm.fileExists(atPath: pdfURL.path),
            let pdfDoc = PDFDocument(url: pdfURL),
            let firstPage = pdfDoc.page(at: 0) {
-            return renderPDFCover(page: firstPage, targetHeight: targetHeight)
+            let rendered = renderPDFCover(page: firstPage, targetHeight: targetHeight)
+            return Self.isMostlyBlank(rendered) ? nil : rendered
         }
 
         return nil
+    }
+
+    nonisolated private static func isMostlyBlank(_ image: UIImage) -> Bool {
+        guard let cgImage = image.cgImage else { return false }
+        let sampleW = 32, sampleH = 44
+        var pixels = [UInt8](repeating: 255, count: sampleW * sampleH * 4)
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: sampleW,
+            height: sampleH,
+            bitsPerComponent: 8,
+            bytesPerRow: sampleW * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: sampleW, height: sampleH))
+        var nearWhite = 0
+        let total = sampleW * sampleH
+        for i in 0..<total {
+            let base = i * 4
+            if pixels[base] >= 242 && pixels[base + 1] >= 242 && pixels[base + 2] >= 242 {
+                nearWhite += 1
+            }
+        }
+        return Double(nearWhite) / Double(total) >= 0.985
     }
 
     nonisolated private static func resizeCoverImage(
