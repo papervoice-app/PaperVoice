@@ -107,4 +107,54 @@ private actor Sink {
         #expect(MinerUModelLayout.isValid(dir))
         #expect(!MinerUModelLayout.isValid(dir.appendingPathComponent("missing")))
     }
+
+    // MARK: Multi-model on-device detection
+
+    @Test func detectsSupportedModelsFromConfigModelType() throws {
+        let fm = FileManager.default
+        let cases: [(modelType: String, expected: OnDeviceEquationModel)] = [
+            ("glm_ocr", .glmOCR),
+            ("qwen3_5", .uzhiLuma),
+            ("qwen2_vl", .mineru),
+        ]
+        for (modelType, expected) in cases {
+            let dir = fm.temporaryDirectory.appendingPathComponent("eq-model-\(modelType)-\(UUID().uuidString)")
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: dir) }
+            try Data(#"{"model_type":"\#(modelType)"}"#.utf8).write(to: dir.appendingPathComponent("config.json"))
+            #expect(OnDeviceEquationModel.detect(in: dir) == expected)
+            #expect(!OnDeviceEquationModel.isValidModelDirectory(dir))
+            try Data("{}".utf8).write(to: dir.appendingPathComponent("tokenizer.json"))
+            try Data([0]).write(to: dir.appendingPathComponent("model.safetensors"))
+            #expect(OnDeviceEquationModel.isValidModelDirectory(dir))
+        }
+
+        let unknown = fm.temporaryDirectory.appendingPathComponent("eq-model-unknown-\(UUID().uuidString)")
+        try fm.createDirectory(at: unknown, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: unknown) }
+        try Data(#"{"model_type":"unsupported_arch"}"#.utf8).write(to: unknown.appendingPathComponent("config.json"))
+        try Data("{}".utf8).write(to: unknown.appendingPathComponent("tokenizer.json"))
+        try Data([0]).write(to: unknown.appendingPathComponent("model.safetensors"))
+        #expect(OnDeviceEquationModel.detect(in: unknown) == nil)
+        #expect(!OnDeviceEquationModel.isValidModelDirectory(unknown))
+    }
+
+    @Test func modelPromptsAndUpgradedRecognizerIDsMatchSpecs() {
+        #expect(OnDeviceEquationModel.glmOCR.recognizerID == "glm-ocr")
+        #expect(OnDeviceEquationModel.glmOCR.formulaPrompt == "Formula Recognition:")
+        #expect(OnDeviceEquationModel.glmOCR.systemPrompt == nil)
+
+        #expect(OnDeviceEquationModel.uzhiLuma.recognizerID == "uzhi-luma-3.1")
+        #expect(OnDeviceEquationModel.uzhiLuma.formulaPrompt.contains("Transcribe the mathematical formula"))
+        #expect(OnDeviceEquationModel.uzhiLuma.systemPrompt == nil)
+
+        #expect(OnDeviceEquationModel.mineru.recognizerID == "mineru")
+        #expect(OnDeviceEquationModel.mineru.formulaPrompt == "\nFormula Recognition:")
+        #expect(OnDeviceEquationModel.mineru.systemPrompt == "You are a helpful assistant.")
+
+        // Equations that MinerU previously failed on are retried when upgrading to GLM-OCR or Uzhi-OCR Luma 3.1.
+        let blocks = [block(1, attempts: ["mineru"]), block(2, attempts: ["glm-ocr"]), block(3, attempts: ["mineru"], latex: "x=1")]
+        #expect(EquationRecoveryPipeline.candidates(in: blocks, recognizerID: OnDeviceEquationModel.glmOCR.recognizerID).map(\.blockID) == ["b1"])
+        #expect(EquationRecoveryPipeline.candidates(in: blocks, recognizerID: OnDeviceEquationModel.uzhiLuma.recognizerID).map(\.blockID) == ["b1", "b2"])
+    }
 }

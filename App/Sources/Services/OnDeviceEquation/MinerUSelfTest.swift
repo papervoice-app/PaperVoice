@@ -24,7 +24,7 @@ enum MinerUSelfTest {
         let store = ModelStore.shared
         store.importFromDropFolderIfPresent()
         store.refresh()
-        log("model installed: \(store.isInstalled), \(store.installedBytes / 1_000_000) MB, error: \(store.errorMessage ?? "none")")
+        log("model installed: \(store.isInstalled) (\(store.installedModel?.displayName ?? "none")), \(store.installedBytes / 1_000_000) MB, error: \(store.errorMessage ?? "none")")
 
         if store.isInstalled {
             let count = max(1, defaults.integer(forKey: "mineruSelfTestCount") == 0 ? 3 : defaults.integer(forKey: "mineruSelfTestCount"))

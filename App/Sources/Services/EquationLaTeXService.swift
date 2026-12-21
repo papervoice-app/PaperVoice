@@ -37,8 +37,8 @@ final class EquationLaTeXService {
     @ObservationIgnored private var epochs: [UUID: Int] = [:]
     @ObservationIgnored private var currentPaperID: UUID?
     @ObservationIgnored private var currentJob: Task<Void, Never>?
-    /// Reader of the paper being processed now.
-    @ObservationIgnored private var runningBackend: EquationBackend?
+    /// Reader of the paper being processed now (includes the specific on-device model id).
+    @ObservationIgnored private var runningRecognizerID: String?
 
     init(settings: GeminiSettings = .shared) {
         self.settings = settings
@@ -65,10 +65,10 @@ final class EquationLaTeXService {
 
     /// Papers already in the library that still have unattempted equations. Cheap when there are none.
     func backfill() {
-        guard let store, let backend = settings.activeEquationBackend else { return }
+        guard let store, let recognizerID = settings.activeEquationRecognizerID else { return }
         let ids = store.papers.filter { paper in
             paper.source == .pdfOnDevice
-                && !EquationRecoveryPipeline.candidates(in: paper.blocks, recognizerID: backend.recognizerID).isEmpty
+                && !EquationRecoveryPipeline.candidates(in: paper.blocks, recognizerID: recognizerID).isEmpty
         }.map(\.id)
         enqueue(ids)
     }
@@ -81,18 +81,18 @@ final class EquationLaTeXService {
 
     // MARK: - Settings
 
-    /// Stops when the setting or key goes away; starts a backfill when it comes back.
+    /// Stops when the setting, key or selected on-device model changes; starts a backfill when one comes back.
     private func observeSettings() {
         withObservationTracking {
-            _ = settings.activeEquationBackend
+            _ = settings.activeEquationRecognizerID
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                let backend = self.settings.activeEquationBackend
-                // A run in progress belongs to the reader that was chosen when it started. Stop it, so a switch to
-                // on-device does not keep sending images to Gemini; the next paper in the queue uses the new reader.
-                if backend != self.runningBackend { self.currentJob?.cancel() }
-                if backend != nil { self.backfill() } else { self.cancelAll() }
+                let recognizerID = self.settings.activeEquationRecognizerID
+                // A run in progress belongs to the reader/model that was chosen when it started. Stop it, so a switch
+                // does not keep using the old model or send images to Gemini; the next paper uses the new selection.
+                if recognizerID != self.runningRecognizerID { self.currentJob?.cancel() }
+                if recognizerID != nil { self.backfill() } else { self.cancelAll() }
                 self.observeSettings()
             }
         }
@@ -138,10 +138,10 @@ final class EquationLaTeXService {
               let paper = store.papers.first(where: { $0.id == paperID }),
               paper.source == .pdfOnDevice,
               let backend = settings.activeEquationBackend,
+              let recognizerID = settings.activeEquationRecognizerID,
               let recognizer = makeRecognizer(for: backend) else { return }
-        let recognizerID = recognizer.id
-        runningBackend = backend
-        defer { runningBackend = nil }
+        runningRecognizerID = recognizerID
+        defer { runningRecognizerID = nil }
         let candidates = EquationRecoveryPipeline.candidates(in: paper.blocks, recognizerID: recognizerID)
         guard !candidates.isEmpty else { return }
 

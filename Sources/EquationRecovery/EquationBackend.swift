@@ -35,9 +35,133 @@ public enum EquationBackend: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// What a usable MinerU model folder looks like. Checked before a folder is moved into place and before each load.
+/// Supported on-device MLX vision-language models for equation image -> LaTeX.
+/// All three architectures are natively implemented in `mlx-swift-lm` (`MLXVLM`).
+public enum OnDeviceEquationModel: String, Codable, CaseIterable, Sendable {
+    /// `zai-org/GLM-OCR` (`glm_ocr`). Best verified model for cropped equation images in the feasibility study.
+    case glmOCR
+    /// `Uzhi-AI/Uzhi-OCR-Luma-3.1` (`qwen3_5`, 0.85B BF16, Apache 2.0). #1 on OmniDocBench v1.6 (98.81 formula CDM).
+    case uzhiLuma
+    /// Legacy `MinerU2.5-Pro` (`qwen2_vl`, 1.2B 4-bit). Kept for existing installations.
+    case mineru
+
+    /// Default selection order when more than one valid model is installed and the user has not chosen one.
+    /// Prefers `glmOCR` for cropped equations (pre-quantized 4-bit/8-bit MLX, verified 0/100 collisions).
+    public static let preferenceOrder: [OnDeviceEquationModel] = [.glmOCR, .uzhiLuma, .mineru]
+
+    /// Hugging Face `config.json` `model_type` string used for architecture detection.
+    public var modelType: String {
+        switch self {
+        case .glmOCR: "glm_ocr"
+        case .uzhiLuma: "qwen3_5"
+        case .mineru: "qwen2_vl"
+        }
+    }
+
+    /// Stable id recorded in `Equation.latexSource` and `Equation.latexAttempts`.
+    /// Upgrading to a newer model automatically retries equations a weaker model rejected.
+    public var recognizerID: String {
+        switch self {
+        case .glmOCR: "glm-ocr"
+        case .uzhiLuma: "uzhi-luma-3.1"
+        case .mineru: "mineru"
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .glmOCR: "GLM-OCR"
+        case .uzhiLuma: "Uzhi-OCR Luma 3.1"
+        case .mineru: "MinerU2.5-Pro"
+        }
+    }
+
+    public var defaultFolderName: String {
+        switch self {
+        case .glmOCR: "GLM-OCR-4bit"
+        case .uzhiLuma: "Uzhi-OCR-Luma-3.1"
+        case .mineru: MinerUModelLayout.folderName
+        }
+    }
+
+    public var huggingFaceID: String {
+        switch self {
+        case .glmOCR: "mlx-community/GLM-OCR-4bit"
+        case .uzhiLuma: "Uzhi-AI/Uzhi-OCR-Luma-3.1"
+        case .mineru: "MinerU2.5-Pro-4bit"
+        }
+    }
+
+    public var approximateSize: String {
+        switch self {
+        case .glmOCR: "1.25 GB (4-bit) or 1.58 GB (8-bit)"
+        case .uzhiLuma: "1.7 GB (BF16)"
+        case .mineru: "640 MB (4-bit)"
+        }
+    }
+
+    public var memoryNote: String {
+        switch self {
+        case .glmOCR: "about 1.6 GB"
+        case .uzhiLuma: "about 2.2 GB"
+        case .mineru: "about 1 GB"
+        }
+    }
+
+    /// Optional system prompt required by the model's chat template.
+    public var systemPrompt: String? {
+        switch self {
+        case .glmOCR, .uzhiLuma: nil
+        case .mineru: "You are a helpful assistant."
+        }
+    }
+
+    /// Exact task prompt for cropped single-equation recognition.
+    public var formulaPrompt: String {
+        switch self {
+        case .glmOCR:
+            "Formula Recognition:"
+        case .uzhiLuma:
+            "Transcribe the mathematical formula in the image as valid LaTeX. Output only the LaTeX expression."
+        case .mineru:
+            "\nFormula Recognition:"
+        }
+    }
+
+    /// Target raster DPI before feeding the image processor. Modern sub-1B OCR VLMs keep 216 DPI so tiny
+    /// subscripts, negation slashes and root indices remain clear; MinerU stays at 144 DPI to limit memory.
+    public var targetDPI: Double {
+        switch self {
+        case .glmOCR, .uzhiLuma: 216
+        case .mineru: 144
+        }
+    }
+
+    /// Uniform white border added around equation crops to prevent tight-crop instability seen in the
+    /// feasibility study (matches the 16 px standardized margin used there).
+    public var paddingPixels: CGFloat { 16 }
+
+    /// Detects the model family from `config.json`'s `model_type`. Returns nil when missing or unsupported.
+    public static func detect(in directory: URL, fileManager: FileManager = .default) -> OnDeviceEquationModel? {
+        let configURL = directory.appendingPathComponent("config.json")
+        guard let data = try? Data(contentsOf: configURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let modelType = (json["model_type"] as? String)?.lowercased() else {
+            return nil
+        }
+        return allCases.first { $0.modelType == modelType }
+    }
+
+    /// True when `directory` contains the required files and declares a supported `model_type`.
+    public static func isValidModelDirectory(_ directory: URL, fileManager: FileManager = .default) -> Bool {
+        MinerUModelLayout.isValid(directory, fileManager: fileManager)
+            && detect(in: directory, fileManager: fileManager) != nil
+    }
+}
+
+/// What a usable on-device equation model folder looks like. Checked before a folder is moved into place and before each load.
 public enum MinerUModelLayout {
-    /// The folder name the model is installed and imported under.
+    /// Legacy folder name for MinerU2.5-Pro. Kept for backwards compatibility.
     public static let folderName = "MinerU2.5-Pro-4bit"
 
     public static func isValid(_ directory: URL, fileManager: FileManager = .default) -> Bool {

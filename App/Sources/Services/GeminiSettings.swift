@@ -97,6 +97,15 @@ final class GeminiSettings {
         return EquationBackend.resolve(preference: equationReaderChoice, onDeviceModelInstalled: ModelStore.shared.isInstalled, geminiKeyStored: hasKey)
     }
 
+    /// Stable recognizer ID for the active backend and model (`"glm-ocr"`, `"uzhi-luma-3.1"`, `"mineru"`, or `"gemini"`).
+    var activeEquationRecognizerID: String? {
+        guard let backend = activeEquationBackend else { return nil }
+        switch backend {
+        case .onDevice: return ModelStore.shared.installedModel?.recognizerID ?? EquationBackend.onDevice.recognizerID
+        case .gemini: return EquationBackend.gemini.recognizerID
+        }
+    }
+
     /// True when equation LaTeX should be recovered: the setting is on and the chosen reader is available.
     var isEquationRecoveryActive: Bool { activeEquationBackend != nil }
 

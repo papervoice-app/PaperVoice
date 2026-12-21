@@ -130,10 +130,20 @@ struct AIModelSettingsView: View {
                 }
             case .idle:
                 LabeledContent("Equation model") {
-                    if modelStore.isInstalled {
-                        Text("Installed, \(ByteCountFormatter.string(fromByteCount: modelStore.installedBytes, countStyle: .file))")
+                    if let active = modelStore.activeEntry {
+                        Text("\(active.model.displayName), \(ByteCountFormatter.string(fromByteCount: active.bytes, countStyle: .file))")
                     } else {
                         Text("Not installed")
+                    }
+                }
+                if modelStore.installedModels.count > 1 {
+                    Picker("Active model", selection: Binding(
+                        get: { modelStore.selectedFolderName ?? "" },
+                        set: { modelStore.selectModel(folderName: $0) }
+                    )) {
+                        ForEach(modelStore.installedModels) { entry in
+                            Text("\(entry.model.displayName) (\(entry.folderName))").tag(entry.folderName)
+                        }
                     }
                 }
                 if modelStore.isInstalled {
@@ -149,10 +159,10 @@ struct AIModelSettingsView: View {
         } header: {
             Text("On-device equation model")
         } footer: {
-            if modelStore.isInstalled {
-                Text("MinerU2.5-Pro reads equations without a network connection. It uses about 1 GB of memory while it works and is unloaded when idle.")
+            if let active = modelStore.activeEntry {
+                Text("\(active.model.displayName) reads equations without a network connection. It uses \(active.model.memoryNote) of memory while it works and is unloaded when idle.")
             } else {
-                Text("MinerU2.5-Pro is about 640 MB. To install it without a download, put the folder \(MinerUModelLayout.folderName) in PaperVoice > Import in the Files app, then reopen this screen.")
+                Text("Put a model folder in PaperVoice > Import in the Files app, then reopen this screen. Recommended for equations: GLM-OCR (GLM-OCR-4bit, ~1.25 GB) or Uzhi-OCR Luma 3.1 (Uzhi-OCR-Luma-3.1, ~1.7 GB, Apache 2.0). Legacy MinerU2.5-Pro-4bit is still supported.")
             }
         }
     }
@@ -262,7 +272,7 @@ struct AIModelSettingsView: View {
 private extension EquationBackend {
     var title: String {
         switch self {
-        case .onDevice: "On Device (MinerU)"
+        case .onDevice: "On Device"
         case .gemini: "Gemini"
         }
     }

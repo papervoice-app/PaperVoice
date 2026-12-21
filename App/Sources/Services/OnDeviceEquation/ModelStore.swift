@@ -6,12 +6,13 @@ import OSLog
 
 private let modelLog = Logger(subsystem: "local.papervoice.app", category: "equation-model")
 
-/// Where the on-device equation model (MinerU2.5-Pro, 4-bit MLX, about 640 MB) lives, and how it gets there:
+/// Where on-device equation models live, and how they get there:
 ///
-/// - a folder named `MinerU2.5-Pro-4bit` dropped into `Documents/Import` is moved into place,
-/// - or a zip downloaded from `downloadURL` (hidden in the UI while that is nil).
+/// - drop any supported model folder (`GLM-OCR-4bit`, `GLM-OCR-8bit`, `Uzhi-OCR-Luma-3.1`, or `MinerU2.5-Pro-4bit` —
+///   or any folder whose `config.json` declares a supported `model_type`) into `Documents/Import`,
+/// - or download a verified zip from `downloadURL` (hidden in the UI while that is nil).
 ///
-/// The model sits in Application Support/Models, excluded from backup and iCloud.
+/// Models sit in `Application Support/Models`, excluded from backup and iCloud.
 @Observable
 @MainActor
 final class ModelStore: NSObject {
@@ -23,6 +24,15 @@ final class ModelStore: NSObject {
     /// Lowercase hex SHA-256 of that zip. A download without a checksum is refused.
     nonisolated static let downloadSHA256: String? = nil
     nonisolated static let sessionIdentifier = "local.papervoice.app.equation-model"
+    private static let selectedFolderKey = "pdf.onDeviceEquationModelFolder"
+
+    struct InstalledModel: Identifiable, Equatable, Sendable {
+        let model: OnDeviceEquationModel
+        let folderName: String
+        let directory: URL
+        let bytes: Int64
+        var id: String { folderName }
+    }
 
     enum Activity: Equatable {
         case idle
@@ -30,6 +40,8 @@ final class ModelStore: NSObject {
         case installing
     }
 
+    private(set) var installedModels: [InstalledModel] = []
+    private(set) var selectedFolderName: String?
     private(set) var isInstalled = false
     private(set) var installedBytes: Int64 = 0
     private(set) var activity: Activity = .idle
@@ -38,7 +50,22 @@ final class ModelStore: NSObject {
 
     var canDownload: Bool { Self.downloadURL != nil && Self.downloadSHA256 != nil }
 
-    /// Application Support/Models/MinerU2.5-Pro-4bit
+    /// The active installed model entry, or nil when none are installed.
+    var activeEntry: InstalledModel? {
+        if let selectedFolderName,
+           let match = installedModels.first(where: { $0.folderName == selectedFolderName }) {
+            return match
+        }
+        return installedModels.first
+    }
+
+    /// The active model family (`GLM-OCR`, `Uzhi-OCR Luma 3.1`, or `MinerU2.5-Pro`), or nil when none is installed.
+    var installedModel: OnDeviceEquationModel? { activeEntry?.model }
+
+    /// Directory of the active installed model, falling back to the legacy MinerU path when none is installed.
+    var installedModelDirectory: URL { activeEntry?.directory ?? Self.modelDirectory }
+
+    /// Legacy default path: `Application Support/Models/MinerU2.5-Pro-4bit`.
     nonisolated static var modelDirectory: URL {
         modelsRoot.appendingPathComponent(MinerUModelLayout.folderName, isDirectory: true)
     }
@@ -53,16 +80,54 @@ final class ModelStore: NSObject {
 
     private override init() {
         super.init()
+        selectedFolderName = UserDefaults.standard.string(forKey: Self.selectedFolderKey)
         refresh()
     }
 
     // MARK: - Status
 
-    /// Re-reads the disk. Cheap.
+    /// Scans `Application Support/Models` for all valid supported models. Cheap.
     func refresh() {
-        let dir = Self.modelDirectory
-        isInstalled = MinerUModelLayout.isValid(dir)
-        installedBytes = isInstalled ? Self.folderSize(dir) : 0
+        let fm = FileManager.default
+        let root = Self.modelsRoot
+        let entries = ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+            .filter { url in
+                let name = url.lastPathComponent
+                guard !name.hasPrefix(".") else { return false }
+                return (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            }
+            .compactMap { url -> InstalledModel? in
+                guard OnDeviceEquationModel.isValidModelDirectory(url, fileManager: fm),
+                      let model = OnDeviceEquationModel.detect(in: url, fileManager: fm) else { return nil }
+                return InstalledModel(model: model, folderName: url.lastPathComponent, directory: url, bytes: Self.folderSize(url))
+            }
+            .sorted { lhs, rhs in
+                let li = OnDeviceEquationModel.preferenceOrder.firstIndex(of: lhs.model) ?? Int.max
+                let ri = OnDeviceEquationModel.preferenceOrder.firstIndex(of: rhs.model) ?? Int.max
+                if li != ri { return li < ri }
+                return lhs.folderName.localizedStandardCompare(rhs.folderName) == .orderedAscending
+            }
+
+        installedModels = entries
+        if let selected = selectedFolderName, !entries.contains(where: { $0.folderName == selected }) {
+            selectedFolderName = entries.first?.folderName
+            UserDefaults.standard.set(selectedFolderName, forKey: Self.selectedFolderKey)
+        } else if selectedFolderName == nil, let first = entries.first {
+            selectedFolderName = first.folderName
+            UserDefaults.standard.set(selectedFolderName, forKey: Self.selectedFolderKey)
+        }
+        isInstalled = activeEntry != nil
+        installedBytes = activeEntry?.bytes ?? 0
+    }
+
+    /// Selects an already-installed model folder and unloads any previously loaded weights.
+    func selectModel(folderName: String) {
+        guard installedModels.contains(where: { $0.folderName == folderName }),
+              selectedFolderName != folderName else { return }
+        selectedFolderName = folderName
+        UserDefaults.standard.set(folderName, forKey: Self.selectedFolderKey)
+        installedBytes = activeEntry?.bytes ?? 0
+        Task { await MinerUEquationRecognizer.shared.unload() }
     }
 
     nonisolated private static func folderSize(_ dir: URL) -> Int64 {
@@ -85,22 +150,42 @@ final class ModelStore: NSObject {
 
     // MARK: - Import folder
 
-    /// Moves `Import/MinerU2.5-Pro-4bit` into place when it is a complete model. Called at launch and when the app
-    /// becomes active, like the `gemini.key` import. A folder that is not a complete model stays where it is.
+    /// Moves any supported model folder in `Documents/Import` into `Application Support/Models` and selects it.
+    /// Called at launch and when the app becomes active, like the `gemini.key` import.
     func importFromDropFolderIfPresent() {
-        let source = LibraryStore.importFolderURL.appendingPathComponent(MinerUModelLayout.folderName, isDirectory: true)
         let fm = FileManager.default
-        guard fm.fileExists(atPath: source.path), activity == .idle else { return }
-        guard MinerUModelLayout.isValid(source) else {
-            errorMessage = "The folder \(MinerUModelLayout.folderName) in the Import folder is incomplete. It needs config.json, tokenizer.json and a .safetensors file."
-            return
+        let importRoot = LibraryStore.importFolderURL
+        guard activity == .idle,
+              let children = try? fm.contentsOfDirectory(at: importRoot, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
+
+        var lastImportedFolder: String?
+        for source in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let name = source.lastPathComponent
+            guard !name.hasPrefix("."),
+                  (try? source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
+            let looksLikeModel = OnDeviceEquationModel.detect(in: source, fileManager: fm) != nil
+                || name == MinerUModelLayout.folderName
+                || name.localizedCaseInsensitiveContains("glm-ocr")
+                || name.localizedCaseInsensitiveContains("uzhi-ocr")
+            guard looksLikeModel else { continue }
+            guard OnDeviceEquationModel.isValidModelDirectory(source, fileManager: fm) else {
+                errorMessage = "The folder \(name) in the Import folder is incomplete or unsupported. It needs config.json (glm_ocr, qwen3_5 or qwen2_vl), tokenizer.json and a .safetensors file."
+                continue
+            }
+            do {
+                let destination = Self.modelsRoot.appendingPathComponent(name, isDirectory: true)
+                try install(folder: source, move: true, at: destination)
+                lastImportedFolder = name
+                errorMessage = nil
+                modelLog.info("equation model imported from the Import folder: \(name, privacy: .public)")
+            } catch {
+                errorMessage = "Could not move the model into place: \(error.localizedDescription)"
+            }
         }
-        do {
-            try install(folder: source, move: true)
-            errorMessage = nil
-            modelLog.info("equation model imported from the Import folder")
-        } catch {
-            errorMessage = "Could not move the model into place: \(error.localizedDescription)"
+        if let lastImportedFolder {
+            selectedFolderName = lastImportedFolder
+            UserDefaults.standard.set(lastImportedFolder, forKey: Self.selectedFolderKey)
+            refresh()
         }
     }
 
@@ -114,18 +199,22 @@ final class ModelStore: NSObject {
         excludeFromBackup(destination)
     }
 
-    private func install(folder: URL, move: Bool) throws {
+    private func install(folder: URL, move: Bool, at destination: URL) throws {
         // Unload first so a running model does not keep the old files open.
         Task { await MinerUEquationRecognizer.shared.unload() }
-        try Self.place(folder: folder, move: move, at: Self.modelDirectory)
+        try Self.place(folder: folder, move: move, at: destination)
         refresh()
     }
 
     // MARK: - Delete
 
-    func delete() {
+    /// Deletes the active installed model (or the specified folder).
+    func delete(folderName: String? = nil) {
+        let targetName = folderName ?? activeEntry?.folderName
+        guard let targetName else { return }
+        let targetURL = Self.modelsRoot.appendingPathComponent(targetName, isDirectory: true)
         Task { await MinerUEquationRecognizer.shared.unload() }
-        try? FileManager.default.removeItem(at: Self.modelDirectory)
+        try? FileManager.default.removeItem(at: targetURL)
         errorMessage = nil
         refresh()
     }
@@ -204,10 +293,10 @@ final class ModelStore: NSObject {
 
         // Model files at the top, or inside a single folder.
         var root = staging
-        if !MinerUModelLayout.isValid(root) {
+        if !OnDeviceEquationModel.isValidModelDirectory(root) {
             let children = (try? fm.contentsOfDirectory(at: staging, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
             let folders = children.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-            guard folders.count == 1, MinerUModelLayout.isValid(folders[0]) else { throw ModelInstallError.incompleteModel }
+            guard folders.count == 1, OnDeviceEquationModel.isValidModelDirectory(folders[0]) else { throw ModelInstallError.incompleteModel }
             root = folders[0]
         }
         try place(folder: root, move: true, at: destination)

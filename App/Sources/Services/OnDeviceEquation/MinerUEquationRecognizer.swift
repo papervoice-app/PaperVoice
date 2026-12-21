@@ -43,36 +43,43 @@ import MLXVLM
 import Tokenizers
 import UIKit
 
-/// MinerU2.5-Pro (Qwen2-VL, 1.2B, 4-bit) reading one equation image at a time through MLX.
+/// Runs the active on-device MLX VLM (`GLM-OCR`, `Uzhi-OCR Luma 3.1`, or legacy `MinerU2.5-Pro`) on one equation
+/// image at a time.
 ///
-/// One shared instance. The model loads on the first call, unloads on a memory warning and after
-/// `idleSeconds` without calls, and loads again when needed. Prompt and decoding follow `mineru-vl-utils`:
-/// system "You are a helpful assistant.", the image, then "\nFormula Recognition:", greedy.
+/// One shared instance. The model loads on the first call, automatically reloads when the selected model folder
+/// changes, unloads on a memory warning and after `idleSeconds` without calls, and loads again when needed.
 actor MinerUEquationRecognizer: EquationRecognizer {
     static let shared = MinerUEquationRecognizer()
 
-    nonisolated let id = EquationBackend.onDevice.recognizerID
+    private let overrideDirectory: URL?
+    private let overrideModel: OnDeviceEquationModel?
+
+    nonisolated var id: String {
+        overrideModel?.recognizerID ?? EquationBackend.onDevice.recognizerID
+    }
 
     /// How long the model stays in memory after the last equation.
     static let idleSeconds: Double = 120
-    /// PDF equation crops are rendered at 3x (216 dpi). About 144 dpi read as well in the spike and halves peak memory.
+    /// PDF equation crops are rendered at 3x (216 dpi). A nil override uses the active model's `targetDPI`.
     var sourceDPI: Double = 216
-    static let targetDPI: Double = 144
-    static let formulaPrompt = "\nFormula Recognition:"
-    static let systemPrompt = "You are a helpful assistant."
-    /// mineru-vl-utils upscales any image whose short side is under 28 px.
+    var targetDPIOverride: Double?
+    /// Uniform white border added around equation crops so tightly cropped symbols are not distorted by resizing.
+    static let defaultPaddingPixels: CGFloat = 16
+    /// Minimum short-side edge before entering the vision processor.
     static let minimumEdge: CGFloat = 28
     static let maxTokens = 1024
 
-    private let modelDirectory: URL
     private var container: ModelContainer?
-    private var loading: Task<ModelContainer, Error>?
+    private var loadedDirectory: URL?
+    private var loadedModel: OnDeviceEquationModel?
+    private var loading: Task<(ModelContainer, URL, OnDeviceEquationModel), Error>?
     private var inFlight = 0
     private var idleTask: Task<Void, Never>?
     private var memoryObserver: NSObjectProtocol?
 
-    init(modelDirectory: URL = ModelStore.modelDirectory) {
-        self.modelDirectory = modelDirectory
+    init(modelDirectory: URL? = nil, model: OnDeviceEquationModel? = nil) {
+        self.overrideDirectory = modelDirectory
+        self.overrideModel = model
     }
 
     func setSourceDPI(_ dpi: Double) { sourceDPI = dpi }
@@ -82,20 +89,24 @@ actor MinerUEquationRecognizer: EquationRecognizer {
     // MARK: - EquationRecognizer
 
     func latex(forEquationImage png: Data, pdfText: String?) async throws -> String? {
-        guard let image = Self.prepare(png, sourceDPI: sourceDPI, targetDPI: Self.targetDPI) else { throw MinerUError.unreadableImage }
         inFlight += 1
         idleTask?.cancel()
         defer {
             inFlight -= 1
             scheduleIdleUnload()
         }
-        let container = try await loadedContainer()
+        let (container, model) = try await loadedContainer()
+        let targetDPI = targetDPIOverride ?? model.targetDPI
+        guard let image = Self.prepare(png, sourceDPI: sourceDPI, targetDPI: targetDPI, padding: model.paddingPixels) else {
+            throw MinerUError.unreadableImage
+        }
+        let systemPrompt = model.systemPrompt
+        let formulaPrompt = model.formulaPrompt
         let raw: String = try await container.perform { context in
             // CGImage-backed CIImage is not Sendable, so it is built inside the isolated closure.
-            let chat: [Chat.Message] = [
-                .system(Self.systemPrompt),
-                .user(Self.formulaPrompt, images: [.ciImage(CIImage(cgImage: image.cgImage))]),
-            ]
+            var chat: [Chat.Message] = []
+            if let systemPrompt { chat.append(.system(systemPrompt)) }
+            chat.append(.user(formulaPrompt, images: [.ciImage(CIImage(cgImage: image.cgImage))]))
             let input = try await context.processor.prepare(input: UserInput(chat: chat))
             var tokens: [Int] = []
             let parameters = GenerateParameters(maxTokens: Self.maxTokens, temperature: 0)
@@ -110,23 +121,47 @@ actor MinerUEquationRecognizer: EquationRecognizer {
 
     // MARK: - Lifetime
 
-    private func loadedContainer() async throws -> ModelContainer {
-        if let container { return container }
-        if let loading { return try await loading.value }
-        guard MinerUModelLayout.isValid(modelDirectory) else { throw MinerUError.modelNotInstalled }
+    private func resolveSelection() async -> (URL, OnDeviceEquationModel)? {
+        if let overrideDirectory {
+            guard let model = overrideModel ?? OnDeviceEquationModel.detect(in: overrideDirectory),
+                  MinerUModelLayout.isValid(overrideDirectory) else { return nil }
+            return (overrideDirectory, model)
+        }
+        return await MainActor.run {
+            guard let active = ModelStore.shared.activeEntry else { return nil }
+            return (active.directory, active.model)
+        }
+    }
+
+    private func loadedContainer() async throws -> (ModelContainer, OnDeviceEquationModel) {
+        guard let (directory, model) = await resolveSelection() else {
+            throw MinerUError.modelNotInstalled
+        }
+        if let container, loadedDirectory == directory, let loadedModel {
+            return (container, loadedModel)
+        }
+        // Selected model changed: drop the old weights before loading the new ones.
+        if container != nil { unload() }
+        if let loading {
+            let (loaded, dir, loadedKind) = try await loading.value
+            if dir == directory { return (loaded, loadedKind) }
+        }
+        guard OnDeviceEquationModel.isValidModelDirectory(directory) else { throw MinerUError.modelNotInstalled }
         observeMemoryWarnings()
-        let directory = modelDirectory
-        let task = Task { () -> ModelContainer in
+        let task = Task { () -> (ModelContainer, URL, OnDeviceEquationModel) in
             // Keep MLX's buffer cache small: the phone has no room to hoard freed buffers.
             Memory.cacheLimit = 128 * 1_000_000
-            return try await VLMModelFactory.shared.loadContainer(from: directory, using: HFTokenizerLoader())
+            let loaded = try await VLMModelFactory.shared.loadContainer(from: directory, using: HFTokenizerLoader())
+            return (loaded, directory, model)
         }
         loading = task
         defer { loading = nil }
-        let loaded = try await task.value
+        let (loaded, dir, loadedKind) = try await task.value
         container = loaded
-        recognizerLog.info("equation model loaded")
-        return loaded
+        loadedDirectory = dir
+        loadedModel = loadedKind
+        recognizerLog.info("equation model loaded: \(loadedKind.displayName, privacy: .public)")
+        return (loaded, loadedKind)
     }
 
     /// Frees the model. Safe to call at any time; a running recognition keeps its own reference until it ends.
@@ -135,6 +170,8 @@ actor MinerUEquationRecognizer: EquationRecognizer {
         idleTask = nil
         guard container != nil else { return }
         container = nil
+        loadedDirectory = nil
+        loadedModel = nil
         Memory.clearCache()
         recognizerLog.info("equation model unloaded")
     }
@@ -167,23 +204,34 @@ actor MinerUEquationRecognizer: EquationRecognizer {
     /// A CGImage that may cross isolation boundaries (CGImage itself is immutable).
     struct PreparedImage: @unchecked Sendable { let cgImage: CGImage }
 
-    /// Decodes the PNG, scales it from `sourceDPI` down to `targetDPI` (never up), and makes sure the short side is at
-    /// least 28 px. Flattens transparency onto white.
-    static func prepare(_ png: Data, sourceDPI: Double, targetDPI: Double) -> PreparedImage? {
+    /// Decodes the PNG, scales it from `sourceDPI` down to `targetDPI` (never up), flattens transparency onto white,
+    /// adds a uniform white border (`padding`) to avoid tight-crop instability, and ensures the short side is at
+    /// least `minimumEdge`.
+    static func prepare(_ png: Data, sourceDPI: Double, targetDPI: Double, padding: CGFloat = defaultPaddingPixels) -> PreparedImage? {
         guard let source = CGImageSourceCreateWithData(png as CFData, nil),
               let original = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         let width = Double(original.width), height = Double(original.height)
         guard width > 0, height > 0 else { return nil }
         var scale = min(1, targetDPI / max(sourceDPI, 1))
-        if min(width, height) * scale < Double(minimumEdge) { scale = Double(minimumEdge) / min(width, height) }
-        let w = max(1, Int((width * scale).rounded())), h = max(1, Int((height * scale).rounded()))
-        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+        let pad = max(0, Double(padding))
+        let contentW = max(1, (width * scale).rounded())
+        let contentH = max(1, (height * scale).rounded())
+        if min(contentW, contentH) + 2 * pad < Double(minimumEdge) {
+            scale = max(scale, (Double(minimumEdge) - 2 * pad) / min(width, height))
+        }
+        let drawW = max(1, (width * scale).rounded())
+        let drawH = max(1, (height * scale).rounded())
+        let canvasW = max(Int(minimumEdge), Int(drawW + 2 * pad))
+        let canvasH = max(Int(minimumEdge), Int(drawH + 2 * pad))
+        let originX = (Double(canvasW) - drawW) / 2
+        let originY = (Double(canvasH) - drawH) / 2
+        guard let context = CGContext(data: nil, width: canvasW, height: canvasH, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        context.fill(CGRect(x: 0, y: 0, width: canvasW, height: canvasH))
         context.interpolationQuality = .high
-        context.draw(original, in: CGRect(x: 0, y: 0, width: w, height: h))
+        context.draw(original, in: CGRect(x: originX, y: originY, width: drawW, height: drawH))
         return context.makeImage().map(PreparedImage.init)
     }
 }
