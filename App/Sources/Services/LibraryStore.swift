@@ -34,6 +34,9 @@ final class LibraryStore {
     private(set) var tombstones: [PaperTombstone] = []
     private(set) var lastOpenedByPaperID: [UUID: Date] = [:]
     private(set) var utteranceCountByPaperID: [UUID: Int] = [:]
+    private var listeningSecondsByPaperID: [UUID: Double] = [:]
+    /// Papers deleted in the last 30 days, most recent first. They live only on this device.
+    private(set) var recentlyDeleted: [DeletedPaper] = []
 
     private(set) var importQueue: [ImportQueueItem] = []
     private(set) var activeImport: ActiveImportStatus?
@@ -48,6 +51,7 @@ final class LibraryStore {
     @ObservationIgnored let equationService = EquationLaTeXService()
 
     let papersRootURL: URL
+    @ObservationIgnored private let deletedPapers: DeletedPaperArchive
 
     private enum ImportJobKind {
         case pdf
@@ -71,13 +75,23 @@ final class LibraryStore {
     init(papersRootURL: URL? = nil) {
         if let papersRootURL {
             self.papersRootURL = papersRootURL
+            deletedPapers = DeletedPaperArchive(
+                root: papersRootURL.deletingLastPathComponent()
+                    .appendingPathComponent("\(papersRootURL.lastPathComponent)-RecentlyDeleted", isDirectory: true)
+            )
         } else {
             let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             self.papersRootURL = docs.appendingPathComponent("Papers", isDirectory: true)
+            // Outside Documents, so deleted papers don't show up in the Files app.
+            deletedPapers = DeletedPaperArchive(
+                root: URL.applicationSupportDirectory.appendingPathComponent("RecentlyDeleted", isDirectory: true)
+            )
         }
         try? FileManager.default.createDirectory(at: self.papersRootURL, withIntermediateDirectories: true)
         loadLibrary()
+        deletedPapers.removeExpired()
+        recentlyDeleted = deletedPapers.papers()
         topicService.attach(to: self)
         equationService.attach(to: self)
         backfillDocumentDates()
@@ -130,11 +144,17 @@ final class LibraryStore {
             tombstones = metadata.deleted
             lastOpenedByPaperID = Self.decodeUUIDDateMap(metadata.lastOpened)
             utteranceCountByPaperID = Self.decodeUUIDIntMap(metadata.utteranceCounts)
+            listeningSecondsByPaperID = Dictionary(
+                uniqueKeysWithValues: (metadata.listeningSeconds ?? [:]).compactMap { key, value in
+                    UUID(uuidString: key).map { ($0, value) }
+                }
+            )
         } else {
             collections = []
             tombstones = []
             lastOpenedByPaperID = [:]
             utteranceCountByPaperID = [:]
+            listeningSecondsByPaperID = [:]
         }
 
         guard let entries = try? fm.contentsOfDirectory(
@@ -594,6 +614,7 @@ final class LibraryStore {
             }
             progressByPaperID.removeValue(forKey: paper.id)
             utteranceCountByPaperID.removeValue(forKey: paper.id)
+            listeningSecondsByPaperID.removeValue(forKey: paper.id)
             saveMetadata()
             activeImport = nil
             onLibraryMutated?()
@@ -604,22 +625,73 @@ final class LibraryStore {
         }
     }
 
+    /// Moves a paper, with its highlights and notes, to Recently Deleted.
     func delete(paper: Paper) {
-        let dir = paperDirectory(for: paper.id)
-        try? FileManager.default.removeItem(at: dir)
+        let deleted = DeletedPaper(
+            id: paper.id,
+            title: paper.title,
+            authors: paper.authors,
+            collectionIDs: collections(for: paper.id).map(\.id),
+            lastOpened: lastOpenedByPaperID[paper.id],
+            utteranceCount: utteranceCountByPaperID[paper.id]
+        )
+        do {
+            try deletedPapers.add(deleted, from: paperDirectory(for: paper.id))
+        } catch {
+            lastError = "\(paper.title) couldn't be deleted: \(error.localizedDescription)"
+            return
+        }
+        recentlyDeleted = deletedPapers.papers()
+
         papers.removeAll { $0.id == paper.id }
         progressByPaperID.removeValue(forKey: paper.id)
         lastOpenedByPaperID.removeValue(forKey: paper.id)
         utteranceCountByPaperID.removeValue(forKey: paper.id)
+        listeningSecondsByPaperID.removeValue(forKey: paper.id)
 
         for idx in collections.indices {
             collections[idx].paperIDs.removeAll { $0 == paper.id }
         }
         tombstones.removeAll { $0.id == paper.id }
-        tombstones.append(PaperTombstone(id: paper.id, at: .now))
+        tombstones.append(PaperTombstone(id: paper.id, at: deleted.deletedAt))
 
         saveMetadata()
         onLibraryMutated?()
+    }
+
+    // MARK: - Recently Deleted
+
+    func restore(_ deleted: DeletedPaper) {
+        do {
+            try deletedPapers.restore(deleted.id, to: paperDirectory(for: deleted.id))
+        } catch {
+            lastError = "\(deleted.title) couldn't be restored: \(error.localizedDescription)"
+            return
+        }
+        tombstones.removeAll { $0.id == deleted.id }
+        for idx in collections.indices where deleted.collectionIDs.contains(collections[idx].id) {
+            if !collections[idx].paperIDs.contains(deleted.id) {
+                collections[idx].paperIDs.append(deleted.id)
+            }
+        }
+        lastOpenedByPaperID[deleted.id] = deleted.lastOpened
+        utteranceCountByPaperID[deleted.id] = deleted.utteranceCount
+        recentlyDeleted = deletedPapers.papers()
+
+        saveMetadata()
+        loadLibrary()
+        onLibraryMutated?()
+    }
+
+    func deletePermanently(_ deleted: [DeletedPaper]) {
+        for paper in deleted {
+            do {
+                try deletedPapers.remove(paper.id)
+            } catch {
+                lastError = "\(paper.title) couldn't be deleted: \(error.localizedDescription)"
+            }
+        }
+        recentlyDeleted = deletedPapers.papers()
     }
 
     // MARK: - Progress & Metadata
@@ -653,10 +725,18 @@ final class LibraryStore {
         }
     }
 
-    func saveUtteranceCount(_ count: Int, for paperID: UUID) {
-        guard utteranceCountByPaperID[paperID] != count else { return }
-        utteranceCountByPaperID[paperID] = count
+    /// Records the length of a paper's reading script, for progress and time left in the library.
+    func saveScriptLength(utterances: Int, seconds: Double, for paperID: UUID) {
+        guard utteranceCountByPaperID[paperID] != utterances
+            || abs((listeningSecondsByPaperID[paperID] ?? 0) - seconds) > 1 else { return }
+        utteranceCountByPaperID[paperID] = utterances
+        listeningSecondsByPaperID[paperID] = seconds
         saveMetadata()
+    }
+
+    /// Whole listening time at normal speed, known once the paper has been opened.
+    func listeningSeconds(for paper: Paper) -> Double? {
+        listeningSecondsByPaperID[paper.id]
     }
 
     func markOpened(paperID: UUID) {
@@ -748,7 +828,10 @@ final class LibraryStore {
             collections: collections,
             deleted: tombstones,
             lastOpened: Self.encodeUUIDDateMap(lastOpenedByPaperID),
-            utteranceCounts: Self.encodeUUIDIntMap(utteranceCountByPaperID)
+            utteranceCounts: Self.encodeUUIDIntMap(utteranceCountByPaperID),
+            listeningSeconds: Dictionary(
+                uniqueKeysWithValues: listeningSecondsByPaperID.map { ($0.key.uuidString, $0.value) }
+            )
         )
     }
 

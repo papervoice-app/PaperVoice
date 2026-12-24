@@ -22,6 +22,7 @@ struct MainWindowRootView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .content
     @State private var columnVisibilityBeforeFullScreen: NavigationSplitViewVisibility?
+    @State private var columnVisibilityBeforeSidePanel: NavigationSplitViewVisibility?
     /// iPad library stack: the library at the root, then topics and the reader pushed over it.
     @State private var detailPath: [DetailRoute] = []
     /// The columns the reader last showed while open; saved when the reader closes by going back.
@@ -70,23 +71,12 @@ struct MainWindowRootView: View {
             }
         }
         .sheet(isPresented: $showingSettings) {
-            NavigationStack {
-                SettingsView(
-                    engineManager: engineManager,
-                    playback: playback,
-                    libraryStore: libraryStore,
-                    syncService: syncService
-                )
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Done") { showingSettings = false }
-                    }
-                }
-            }
-            .onKeyPress(.escape) {
-                showingSettings = false
-                return .handled
-            }
+            SettingsScreen(
+                engineManager: engineManager,
+                playback: playback,
+                libraryStore: libraryStore,
+                syncService: syncService
+            )
         }
         .alert("New Collection", isPresented: $showingNewCollectionAlert) {
             TextField("e.g. Security, Transformers", text: $newCollectionName)
@@ -135,13 +125,16 @@ struct MainWindowRootView: View {
         }
         .focusedSceneValue(\.windowCommandActions, WindowCommandActions(
             openImporter: {
-                externalImportTrigger.toggle()
+                withLibraryVisible { externalImportTrigger.toggle() }
             },
             focusSearch: {
-                if sidebarSelection == .highlightsAndNotes {
-                    sidebarSelection = .all
+                if horizontalSizeClass == .compact {
+                    navigationPath = []
+                    compactTab = .search
+                } else {
+                    detailPath = []
+                    withLibraryVisible { externalSearchTrigger.toggle() }
                 }
-                externalSearchTrigger.toggle()
             },
             setLayoutMode: { mode in
                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
@@ -169,6 +162,7 @@ struct MainWindowRootView: View {
             }
             #if DEBUG && targetEnvironment(simulator)
             if UserDefaults.standard.bool(forKey: "openSettings") { showingSettings = true }
+            if UserDefaults.standard.bool(forKey: "openRecentlyDeleted") { sidebarSelection = .recentlyDeleted }
             #endif
         }
     }
@@ -385,6 +379,8 @@ struct MainWindowRootView: View {
                     pushReader(PaperNavigationTarget(paperID: paper.id, autoPlay: false))
                 }
                 .id(path)
+            } else if sidebarSelection == .recentlyDeleted {
+                RecentlyDeletedView(libraryStore: libraryStore)
             } else {
                 LibraryView(
                     libraryStore: libraryStore,
@@ -484,6 +480,8 @@ struct MainWindowRootView: View {
                         }
                     }
                     .id(path)
+                } else if sidebarSelection == .recentlyDeleted {
+                    RecentlyDeletedView(libraryStore: libraryStore)
                 } else {
                     LibraryView(
                         libraryStore: libraryStore,
@@ -522,7 +520,8 @@ struct MainWindowRootView: View {
                         libraryStore: libraryStore,
                         engineManager: engineManager,
                         playback: playback,
-                        syncService: syncService
+                        syncService: syncService,
+                        onSidePanelNeedsRoom: foldColumnsForSidePanel
                     )
                     .id("\(paper.id.uuidString)-\(initialJumpBlockID ?? "")")
                 } else if sidebarSelection == .highlightsAndNotes {
@@ -572,7 +571,33 @@ struct MainWindowRootView: View {
         }
     }
 
+    /// Mac: a narrow window can't hold the library columns, the paper and its side panel together.
+    private func foldColumnsForSidePanel(_ needsRoom: Bool) {
+        if needsRoom {
+            columnVisibilityBeforeSidePanel = columnVisibility
+            setColumnVisibility(.detailOnly)
+        } else if let saved = columnVisibilityBeforeSidePanel {
+            columnVisibilityBeforeSidePanel = nil
+            // Already changed by the reader or by full screen: leave it.
+            if columnVisibility == .detailOnly, columnVisibilityBeforeFullScreen == nil { setColumnVisibility(saved) }
+        }
+    }
+
     // MARK: - Helpers
+
+    /// The file importer and the search field belong to `LibraryView`, which isn't on screen while Notes,
+    /// a topic or Recently Deleted is showing. Switches to All Items first, then runs `action`.
+    private func withLibraryVisible(_ action: @escaping @MainActor () -> Void) {
+        guard horizontalSizeClass != .compact, let sidebarSelection, sidebarSelection.libraryFilter == nil else {
+            action()
+            return
+        }
+        self.sidebarSelection = .all
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            action()
+        }
+    }
 
     private var openSelectedInNewWindowAction: (() -> Void)? {
         guard supportsMultipleWindows, let paperID = selectedPaper?.id else { return nil }

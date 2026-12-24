@@ -15,6 +15,7 @@ struct ContinueShelfView<MenuContent: View>: View {
     let activePlaybackPaperID: UUID?
     let isPlaybackActive: Bool
     let livePlaybackFraction: Double?
+    var playbackSpeed: Double = 1
     var horizontalPadding: CGFloat? = nil
     var maxCardWidth: CGFloat? = nil
     let onOpen: (Paper) -> Void
@@ -83,6 +84,8 @@ struct ContinueShelfView<MenuContent: View>: View {
                             progressFraction: effectiveFraction,
                             lastOpened: item.lastOpened,
                             isCurrentlyPlaying: isCurrentlyPlaying,
+                            listeningSeconds: libraryStore.listeningSeconds(for: item.paper),
+                            playbackSpeed: playbackSpeed,
                             cardWidth: cardWidth,
                             onOpen: { onOpen(item.paper) },
                             onResume: { onResume(item.paper) }
@@ -124,6 +127,8 @@ private struct ContinueCardView: View {
     let progressFraction: Double
     let lastOpened: Date
     let isCurrentlyPlaying: Bool
+    let listeningSeconds: Double?
+    let playbackSpeed: Double
     let cardWidth: CGFloat
     let onOpen: () -> Void
     let onResume: () -> Void
@@ -135,6 +140,13 @@ private struct ContinueCardView: View {
         entry.dominantColor?.color ?? .accentColor
     }
 
+    /// The reading script's own length once the paper has been opened, as in the player; before that, a word count.
+    private var totalSeconds: Double? {
+        if let listeningSeconds { return listeningSeconds }
+        guard let minutes = entry.metrics?.estimatedMinutes, minutes > 0 else { return nil }
+        return Double(minutes) * 60
+    }
+
     private var statusSummaryText: String {
         let pct = Int((progressFraction * 100).rounded())
         var parts: [String] = []
@@ -144,17 +156,10 @@ private struct ContinueCardView: View {
             parts.append("Not started")
         }
 
-        if let minutes = entry.metrics?.estimatedMinutes, minutes > 0 {
-            let remaining = max(1, Int((Double(minutes) * (1.0 - progressFraction)).rounded()))
-            if progressFraction >= 0.99 {
-                parts.append("Finished")
-            } else if remaining >= 60 {
-                let hrs = remaining / 60
-                let mins = remaining % 60
-                parts.append(mins > 0 ? "\(hrs)h \(mins)m left" : "\(hrs)h left")
-            } else {
-                parts.append("\(remaining)m left")
-            }
+        if progressFraction >= 0.99 {
+            parts.append("Finished")
+        } else if let totalSeconds {
+            parts.append("\(ListeningTime.text(seconds: totalSeconds * (1 - progressFraction) / max(playbackSpeed, 0.1))) left")
         }
         return parts.joined(separator: " • ")
     }

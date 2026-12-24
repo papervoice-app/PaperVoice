@@ -24,6 +24,9 @@ struct ReaderView: View {
     var initialJumpBlockID: String? = nil
     /// Lets the Settings sheet opened from the reader show the same sections as everywhere else.
     var syncService: SyncService? = nil
+    /// Called with true when the side panel opens in a window too narrow for it, and with false when it
+    /// closes. The Mac's main window answers by folding its library columns away and bringing them back.
+    var onSidePanelNeedsRoom: ((Bool) -> Void)? = nil
 
     @Bindable var libraryStore: LibraryStore
     @Bindable var engineManager: SpeechEngineManager
@@ -34,6 +37,7 @@ struct ReaderView: View {
     /// The system (outer) scheme: read here, above the reader's own colour-scheme override.
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var isScreenDim = false
+    @State private var hasRoomForSidePanel = true
 
     @State private var hierarchy: ReaderLayout.Hierarchy
     @State private var collapsedHeadingIDs: Set<String>
@@ -107,7 +111,8 @@ struct ReaderView: View {
         engineManager: SpeechEngineManager,
         playback: PlaybackController,
         syncService: SyncService? = nil,
-        annotationStore: AnnotationStore = .shared
+        annotationStore: AnnotationStore = .shared,
+        onSidePanelNeedsRoom: ((Bool) -> Void)? = nil
     ) {
         self.paper = paper
         self.autoStartPlayback = autoStartPlayback
@@ -117,6 +122,7 @@ struct ReaderView: View {
         self.playback = playback
         self.syncService = syncService
         self.annotationStore = annotationStore
+        self.onSidePanelNeedsRoom = onSidePanelNeedsRoom
 
         let initialHierarchy = ReaderLayout.analyze(paper: paper)
         self._hierarchy = State(initialValue: initialHierarchy)
@@ -213,15 +219,19 @@ struct ReaderView: View {
     // MARK: - Focus footer
 
     /// Section the reader is in: the last heading at or before the first visible block.
-    private var currentSectionTitle: String? {
+    private var currentHeading: (id: String, title: String)? {
         let anchor = (playback.paper?.id == paper.id && playback.isPlaying ? playback.currentBlockID : nil) ?? topVisibleBlockID
-        var title: String?
+        guard let anchor else { return nil }
+        var heading: (id: String, title: String)?
         for block in paper.blocks {
-            if case .heading(_, _, let text) = block.kind { title = text }
+            if case .heading(_, _, let text) = block.kind { heading = (block.id, HeadingTitle.display(text)) }
             if block.id == anchor { break }
         }
-        return title
+        return heading
     }
+
+    private var currentSectionTitle: String? { currentHeading?.title }
+    private var currentHeadingID: String? { currentHeading?.id }
 
     /// Block-based position (index of the current block among the displayed blocks, centred in its slot), so the
     /// thumb agrees with `seekReader`. Falls back to stored progress when no block is known.
@@ -269,8 +279,7 @@ struct ReaderView: View {
         let fraction = overrideFraction ?? focusFraction
         var progress = "\(Int((fraction * 100).rounded()))%"
         if loaded, overrideFraction == nil, let seconds = playback.estimatedRemainingSeconds {
-            let minutes = max(1, Int((seconds / 60).rounded()))
-            progress += " \u{00B7} about \(minutes) min left"
+            progress += " \u{00B7} \(ListeningTime.text(seconds: seconds)) left"
         }
         parts.append(progress)
         return parts.joined(separator: "  \u{2014}  ")
@@ -457,7 +466,7 @@ struct ReaderView: View {
     private var outlineEntries: [OutlineEntry] {
         hierarchy.displayBlocks.compactMap { block in
             guard case .heading(let level, let number, let text) = block.kind else { return nil }
-            return OutlineEntry(id: block.id, level: level, number: number, text: text, pageIndex: block.pageIndex)
+            return OutlineEntry(id: block.id, level: level, number: number, text: HeadingTitle.display(text), pageIndex: block.pageIndex)
         }
     }
 
@@ -736,13 +745,23 @@ struct ReaderView: View {
                     .frame(width: 0, height: 0)
                 )
 
-                if showingAsk && horizontalSizeClass == .regular {
+                if usesSidePanel && (showingAsk || showingHighlightsSheet) {
                     Divider()
-                    askPanelContent(proxy: proxy, isSidePanel: true)
+                    sidePanel(proxy: proxy)
                         .frame(width: Self.isMac ? 420 : 380)
                         .background(Color(.systemBackground))
                         .transition(.move(edge: .trailing))
                 }
+            }
+            // minWidth 0 reports the width on offer rather than the width the contents would like.
+            .frame(minWidth: 0, maxWidth: .infinity)
+            .onGeometryChange(for: Bool.self) { $0.size.width >= Self.sidePanelMinimumWidth } action: { hasRoom in
+                hasRoomForSidePanel = hasRoom
+                // The library columns were brought back beside an open panel: nothing fits any more.
+                if !hasRoom, onSidePanelNeedsRoom != nil { closeSidePanel() }
+            }
+            .onChange(of: showingAsk || showingHighlightsSheet) { _, isOpen in
+                if !isOpen || !hasRoomForSidePanel { onSidePanelNeedsRoom?(isOpen) }
             }
             .macContentTint(theme.accentColor)
             .navigationTitle(paper.title)
@@ -767,18 +786,9 @@ struct ReaderView: View {
                 #endif
             }
             .toolbar {
-                // iPad and Mac: Outline leading, the paper title in the middle, and four controls
-                // trailing (Find, Aa, Ask, ⋯). Reader/PDF, full screen, Notes and the spoken-sentence
-                // highlighter live in ⋯ so the title keeps its room.
-                if hasOriginalPDF && horizontalSizeClass != .regular {
-                    ToolbarItem(placement: .principal) {
-                        Picker("View", selection: contentModeBinding(proxy: proxy)) {
-                            ForEach(ReaderContentMode.allCases) { Text($0.rawValue).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: 130)
-                    }
-                }
+                // Only frequent actions get a button, so the paper title keeps its room. Reader/PDF, Notes,
+                // full screen and the spoken-sentence highlighter live in ⋯, and on iPhone so do
+                // Contents and Appearance.
                 if horizontalSizeClass == .regular {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
@@ -786,7 +796,11 @@ struct ReaderView: View {
                         } label: {
                             Image(systemName: "list.bullet.indent")
                         }
-                        .accessibilityLabel("Outline")
+                        .accessibilityLabel("Contents")
+                        .popover(isPresented: outlineBinding(asPopover: true)) {
+                            outline(proxy: proxy, isPopover: true)
+                                .frame(minWidth: 340, idealWidth: 380, minHeight: 360, idealHeight: 560)
+                        }
                     }
                 }
 
@@ -810,22 +824,12 @@ struct ReaderView: View {
                         .accessibilityLabel("Reading Appearance")
 
                         Button {
-                            askSeededBlock = nil
-                            withAnimation(.easeInOut(duration: 0.22)) {
-                                showingAsk.toggle()
-                            }
+                            toggleAsk()
                         } label: {
                             Image(systemName: "sparkles")
                         }
                         .accessibilityLabel("Ask about this paper")
                     } else {
-                        Button {
-                            showingHighlightsSheet = true
-                        } label: {
-                            Image(systemName: "note.text")
-                        }
-                        .accessibilityLabel("Notes")
-
                         Button {
                             askSeededBlock = nil
                             showingAsk = true
@@ -839,47 +843,36 @@ struct ReaderView: View {
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Menu {
-                        if horizontalSizeClass == .regular {
-                            if hasOriginalPDF {
-                                Picker("View", selection: contentModeBinding(proxy: proxy)) {
-                                    ForEach(ReaderContentMode.allCases) { Text($0.rawValue).tag($0) }
-                                }
-                                .pickerStyle(.inline)
+                        if hasOriginalPDF {
+                            Picker("View", selection: contentModeBinding(proxy: proxy)) {
+                                ForEach(ReaderContentMode.allCases) { Text($0.rawValue).tag($0) }
                             }
-                            if canHighlightCurrentSpoken {
-                                Button("Highlight Spoken Sentence", systemImage: "highlighter") {
-                                    highlightCurrentSpokenSentence()
-                                }
-                            }
-                            Button("Highlights & Notes", systemImage: "note.text") {
-                                showingHighlightsSheet = true
-                            }
-                            if ReaderFullScreen.isSupported {
-                                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
-                                    toggleFullScreen()
-                                }
-                            }
-                            Divider()
+                            .pickerStyle(.inline)
                         }
                         if horizontalSizeClass != .regular {
-                            if canHighlightCurrentSpoken {
-                                Button("Highlight Spoken Sentence", systemImage: "highlighter") {
-                                    highlightCurrentSpokenSentence()
-                                }
-                            }
-                            Button("Outline", systemImage: "list.bullet.indent") {
+                            Button("Contents", systemImage: "list.bullet.indent") {
                                 showingOutline = true
                             }
-                            if ReaderFullScreen.isSupported {
-                                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
-                                    toggleFullScreen()
-                                }
+                        }
+                        Button("Notes", systemImage: "note.text") {
+                            toggleNotes()
+                        }
+                        if canHighlightCurrentSpoken {
+                            Button("Highlight Spoken Sentence", systemImage: "highlighter") {
+                                highlightCurrentSpokenSentence()
                             }
+                        }
+                        if horizontalSizeClass != .regular {
                             Button("Reading Appearance", systemImage: "textformat.size") {
                                 showingAppearance = true
                             }
-                            Divider()
                         }
+                        if ReaderFullScreen.isSupported {
+                            Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                                toggleFullScreen()
+                            }
+                        }
+                        Divider()
                         Button("Similar Papers", systemImage: "sparkles.rectangle.stack") {
                             showingSimilar = true
                         }
@@ -933,9 +926,9 @@ struct ReaderView: View {
 
                         Divider()
 
-                        Button("Voice & Speech Settings", systemImage: "slider.horizontal.3") {
+                        Button("Voice & Speed…", systemImage: "speaker.wave.2") {
                             #if targetEnvironment(macCatalyst)
-                            MacSettingsWindow.open(using: openWindow)
+                            MacSettingsWindow.open(using: openWindow, pane: .voice)
                             #else
                             showingSettings = true
                             #endif
@@ -990,7 +983,12 @@ struct ReaderView: View {
                 } : nil,
                 dismissSheet: {
                     dismissTopmostReaderOverlay()
-                }
+                },
+                showContents: { showingOutline = true },
+                toggleAsk: { toggleAsk() },
+                toggleNotes: { toggleNotes() },
+                showPaperInfo: { showingPaperInfo = true },
+                showSimilarPapers: { showingSimilar = true }
             ))
             .popover(item: $sentencePopoverTarget) { target in
                 sentenceActionPopover(target: target)
@@ -1067,7 +1065,7 @@ struct ReaderView: View {
                     }
                 )
             }
-            .sheet(isPresented: $showingHighlightsSheet) {
+            .sheet(isPresented: notesSheetBinding) {
                 NavigationStack {
                     AnnotationsListView(
                         papers: [paper],
@@ -1086,15 +1084,8 @@ struct ReaderView: View {
                 }
                 .macSheetFrame(minWidth: 560, minHeight: 520, idealWidth: 640, idealHeight: 640)
             }
-            .sheet(isPresented: $showingOutline) {
-                OutlineSheet(
-                    entries: outlineEntries,
-                    currentBlockID: playback.currentBlockID
-                ) { entry in
-                    isAutoScrollPaused = true
-                    let didExpand = expandSectionsContaining(blockID: entry.id, includeSelfIfHeading: true)
-                    scrollToBlock(entry.id, anchor: .top, proxy: proxy, didExpand: didExpand)
-                }
+            .sheet(isPresented: outlineBinding(asPopover: false)) {
+                outline(proxy: proxy, isPopover: false)
             }
             .sheet(item: $pdfSheetPage) { selection in
                 PDFPageSheet(
@@ -1107,24 +1098,24 @@ struct ReaderView: View {
                 )
             }
             .sheet(isPresented: $showingSettings) {
-                NavigationStack {
-                    SettingsView(
-                        engineManager: engineManager,
-                        playback: playback,
-                        libraryStore: libraryStore,
-                        syncService: syncService
-                    )
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Done") { showingSettings = false }
-                        }
-                    }
-                }
+                SettingsScreen(
+                    engineManager: engineManager,
+                    playback: playback,
+                    libraryStore: libraryStore,
+                    syncService: syncService,
+                    initialPane: .voice
+                )
             }
             .sheet(isPresented: askSheetBinding) {
                 askPanelContent(proxy: proxy, isSidePanel: false)
                     .presentationDetents([.medium, .large])
                     .macSheetFrame(minWidth: 520, minHeight: 420, idealWidth: 560, idealHeight: 680)
+            }
+            .onChange(of: showingAsk) { _, shown in
+                if shown { showingHighlightsSheet = false }
+            }
+            .onChange(of: showingHighlightsSheet) { _, shown in
+                if shown { showingAsk = false }
             }
             .onChange(of: pendingJumpBlockID) { _, blockID in
                 guard let blockID else { return }
@@ -1708,8 +1699,83 @@ struct ReaderView: View {
 
     private var askSheetBinding: Binding<Bool> {
         Binding(
-            get: { showingAsk && horizontalSizeClass != .regular },
+            get: { showingAsk && !usesSidePanel },
             set: { if !$0 { showingAsk = false } }
+        )
+    }
+
+    private var notesSheetBinding: Binding<Bool> {
+        Binding(
+            get: { showingHighlightsSheet && !usesSidePanel },
+            set: { if !$0 { showingHighlightsSheet = false } }
+        )
+    }
+
+    /// The contents list hangs from its toolbar button on iPad and Mac. In full screen the toolbar is
+    /// hidden and iPhone has no such button, so there it is a sheet.
+    private func outlineBinding(asPopover: Bool) -> Binding<Bool> {
+        let usesPopover = horizontalSizeClass == .regular && (Self.isMac || !isFullScreen)
+        return Binding(
+            get: { showingOutline && usesPopover == asPopover },
+            set: { if !$0 { showingOutline = false } }
+        )
+    }
+
+    private func outline(proxy: ScrollViewProxy, isPopover: Bool) -> some View {
+        OutlineSheet(entries: outlineEntries, currentEntryID: currentHeadingID, isPopover: isPopover) { entry in
+            isAutoScrollPaused = true
+            let didExpand = expandSectionsContaining(blockID: entry.id, includeSelfIfHeading: true)
+            scrollToBlock(entry.id, anchor: .top, proxy: proxy, didExpand: didExpand)
+        }
+    }
+
+    private func toggleAsk() {
+        askSeededBlock = nil
+        withAnimation(.easeInOut(duration: 0.22)) { showingAsk.toggle() }
+    }
+
+    private func toggleNotes() {
+        withAnimation(.easeInOut(duration: 0.22)) { showingHighlightsSheet.toggle() }
+    }
+
+    /// Below this the panel would leave too little of the paper to read.
+    private static let sidePanelMinimumWidth: CGFloat = 720
+
+    /// Ask and Notes sit beside the paper where there is room, and are sheets otherwise.
+    private var usesSidePanel: Bool {
+        horizontalSizeClass == .regular && (hasRoomForSidePanel || onSidePanelNeedsRoom != nil)
+    }
+
+    private func closeSidePanel() {
+        withAnimation(.easeInOut(duration: 0.22)) {
+            showingAsk = false
+            showingHighlightsSheet = false
+        }
+    }
+
+    private func sidePanel(proxy: ScrollViewProxy) -> some View {
+        ReaderSidePanel(
+            tab: Binding<ReaderSidePanelTab>(
+                get: { showingAsk ? .ask : .notes },
+                set: { tab in
+                    showingAsk = tab == .ask
+                    showingHighlightsSheet = tab == .notes
+                }
+            ),
+            qaService: qaService,
+            onClose: closeSidePanel,
+            ask: { askPanelContent(proxy: proxy, isSidePanel: true) },
+            notes: {
+                AnnotationsListView(
+                    papers: [paper],
+                    scopedPaper: paper,
+                    annotationStore: annotationStore,
+                    isEmbedded: true,
+                    onJumpToAnnotation: { _, item in
+                        pendingJumpBlockID = item.anchor.start.blockID
+                    }
+                )
+            }
         )
     }
 
@@ -1724,11 +1790,6 @@ struct ReaderView: View {
             isSidePanel: isSidePanel,
             onJumpToBlock: { targetBlockID in
                 jumpToCitedBlock(targetBlockID, proxy: proxy)
-            },
-            onCloseSidePanel: {
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    showingAsk = false
-                }
             }
         )
         .onAppear {
@@ -1816,6 +1877,13 @@ struct ReaderView: View {
         }
         if defaults.bool(forKey: "openAppearance") {
             showingAppearance = true
+        }
+        if defaults.bool(forKey: "openContents") { showingOutline = true }
+        if defaults.bool(forKey: "openReaderSettings") { showingSettings = true }
+        if defaults.bool(forKey: "sleepAtSectionEnd") {
+            playback.sleepAtEndOfSection()
+        } else if defaults.integer(forKey: "sleepMinutes") > 0 {
+            playback.startSleepTimer(minutes: defaults.integer(forKey: "sleepMinutes"))
         }
         if defaults.bool(forKey: "openHighlights") {
             showingHighlightsSheet = true

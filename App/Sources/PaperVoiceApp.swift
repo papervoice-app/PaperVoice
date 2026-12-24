@@ -92,8 +92,10 @@ struct PaperVoiceApp: App {
             }
         }
 
+        // Listing the system voices can block for a long time, so sync and imports don't wait for it.
+        Task { await engineManager.refreshStates() }
+
         Task {
-            await engineManager.refreshStates()
             await syncService.syncIfConfigured(libraryStore: libraryStore)
             GeminiSettings.shared.importKeyFileIfPresent()
             ModelStore.shared.importFromDropFolderIfPresent()
@@ -111,6 +113,14 @@ struct PaperVoiceApp: App {
             if let needle = UserDefaults.standard.string(forKey: "loadPlayback"),
                let paper = libraryStore.papers.first(where: { $0.title.localizedCaseInsensitiveContains(needle) }) {
                 await playbackController.load(paper: paper, libraryStore: libraryStore, engineManager: engineManager)
+            }
+            // `-deletePaper <title substring>` and `-restoreDeleted YES` exercise Recently Deleted.
+            if let needle = UserDefaults.standard.string(forKey: "deletePaper"),
+               let paper = libraryStore.papers.first(where: { $0.title.localizedCaseInsensitiveContains(needle) }) {
+                libraryStore.delete(paper: paper)
+            }
+            if UserDefaults.standard.bool(forKey: "restoreDeleted") {
+                libraryStore.recentlyDeleted.forEach { libraryStore.restore($0) }
             }
             // `-openPaper <title substring>` opens the reader; add `-autoPlay YES` to start speech.
             if let needle = UserDefaults.standard.string(forKey: "openPaper"),

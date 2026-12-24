@@ -2,7 +2,9 @@ import PaperModel
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct SettingsView: View {
+/// The contents of one Settings page.
+struct SettingsPaneView: View {
+    let pane: SettingsPane
     @Bindable var engineManager: SpeechEngineManager
     @Bindable var playback: PlaybackController
     @Bindable var libraryStore: LibraryStore
@@ -13,17 +15,27 @@ struct SettingsView: View {
     @State private var pendingDownloadChoice: VoiceEngineChoice?
 
     var body: some View {
+        if pane == .assistant {
+            AIModelSettingsView()
+        } else {
+            form
+        }
+    }
+
+    private var form: some View {
         Form {
-            voiceEngineSection
-            speechRulesSection
-            questionsSection
-            topicsSection
-            syncSection
-            readerAppearanceSection
-            aboutSection
+            switch pane {
+            case .voice: voiceEngineSection
+            case .speech: speechRulesSection
+            case .appearance: readerAppearanceSection
+            case .topics: topicsSection
+            case .sync: syncSection
+            case .about: aboutSection
+            case .assistant: EmptyView()
+            }
         }
         .macFormLayout()
-        .navigationTitle("Settings")
+        .navigationTitle(pane.title)
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(
             isPresented: $showingFolderPicker,
@@ -45,19 +57,6 @@ struct SettingsView: View {
             case .failure(let error):
                 folderPickerError = error.localizedDescription
             }
-        }
-        .onChange(of: engineManager.speechSettings) { _, _ in
-            Task {
-                await playback.rebuildScriptForSettingsChange()
-            }
-        }
-        .onChange(of: engineManager.playbackSpeed) { _, newSpeed in
-            if abs(playback.speed - newSpeed) > 0.005 {
-                playback.speed = newSpeed
-            }
-        }
-        .task {
-            await engineManager.refreshStates()
         }
         .confirmationDialog(
             pendingDownloadChoice.map { "\($0.shortName) isn't downloaded" } ?? "",
@@ -123,8 +122,6 @@ struct SettingsView: View {
                 Slider(value: $engineManager.playbackSpeed, in: 0.75 ... 2.5, step: 0.05)
             }
             .macRowPadding()
-        } header: {
-            Text("Voice & Playback")
         } footer: {
             Text("Neural voices run on-device after their model is downloaded, and nothing is downloaded until you choose one. Apple System voices are always available as a fallback.\n\nKokoro-82M by hexgrad (Apache-2.0). Pocket TTS by Kyutai (CC BY 4.0), converted to Core ML by FluidInference. Don't use either to imitate a real person's voice without their consent.")
         }
@@ -286,26 +283,6 @@ struct SettingsView: View {
         }
     }
 
-    private var questionsSection: some View {
-        Section {
-            NavigationLink {
-                AIModelSettingsView()
-            } label: {
-                LabeledContent("Answer Engine", value: answerEngineSummary)
-            }
-        } header: {
-            Text("Ask About This Paper")
-        } footer: {
-            Text("On-device answers stay on this device. Gemini can read the whole paper and search the web, and sends the paper's text to Google.")
-        }
-    }
-
-    private var answerEngineSummary: String {
-        let settings = GeminiSettings.shared
-        guard settings.isGeminiActive else { return AnswerEngine.onDevice.title }
-        return settings.webSearch ? "Gemini + Web" : "Gemini"
-    }
-
     private var speechRulesSection: some View {
         Group {
             Section {
@@ -347,7 +324,7 @@ struct SettingsView: View {
                 Toggle("Read References", isOn: $engineManager.speechSettings.readReferences)
                 Toggle("Read Appendix", isOn: $engineManager.speechSettings.readAppendix)
             } header: {
-                Text("Speech Content")
+                Text("Content")
             } footer: {
                 Text("Changes rebuild the reading script for the active paper while preserving your current section.")
             }
@@ -357,8 +334,6 @@ struct SettingsView: View {
     private var topicsSection: some View {
         Section {
             TopicResortButton(libraryStore: libraryStore)
-        } header: {
-            Text("Topics")
         } footer: {
             Text("Topics are assigned on this device with Apple Intelligence. When a Gemini API key is set, sorting uses Gemini instead and sends only titles, authors and abstracts (or the first 1,500 characters) to Google. Edit a paper's topics from its context menu; your edits are kept when topics are re-sorted.")
         }
@@ -415,8 +390,6 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
-            } header: {
-                Text("iPhone & iPad Sync (via Files)")
             } footer: {
                 Text("Pick any folder in iCloud Drive or On My Device. Papers, collections, and reading progress sync without paid iCloud entitlements.")
             }
@@ -438,8 +411,6 @@ struct SettingsView: View {
             Link(destination: URL(string: "https://github.com/papervoice-app/PaperVoice/blob/main/NOTICE")!) {
                 Label("Acknowledgements", systemImage: "doc.text")
             }
-        } header: {
-            Text("About")
         } footer: {
             Text("PaperVoice by Vijay A. Free and open source under the Apache License 2.0, with a condition against AI training.")
         }
@@ -453,7 +424,7 @@ struct SettingsView: View {
     }
 
     private var readerAppearanceSection: some View {
-        Section("Reader Typography") {
+        Section {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Page Theme")
                 ReaderThemePicker(selection: $engineManager.readerPreferences.theme, dimLight: $engineManager.readerPreferences.dimLight)

@@ -11,12 +11,15 @@ struct AskView: View {
     @Binding var seededBlock: Block?
     let isSidePanel: Bool
     let onJumpToBlock: (String) -> Void
-    var onCloseSidePanel: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var draftQuestion: String = ""
     @FocusState private var isInputFocused: Bool
     @State private var showEngineSettings = false
+    @State private var confirmingClear = false
+    #if targetEnvironment(macCatalyst)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     private var settings: GeminiSettings { GeminiSettings.shared }
 
     /// Mac gets roomier insets; iPhone and iPad keep the original values.
@@ -39,11 +42,18 @@ struct AskView: View {
     var body: some View {
         Group {
             if isSidePanel {
-                VStack(spacing: 0) {
-                    sidePanelHeader
-                    Divider()
-                    panelBody
-                }
+                // The reader's side panel supplies the title, Clear and close controls.
+                panelBody
+                    .sheet(isPresented: $showEngineSettings) {
+                        NavigationStack {
+                            AIModelSettingsView()
+                                .toolbar {
+                                    ToolbarItem(placement: .confirmationAction) {
+                                        Button("Done") { showEngineSettings = false }
+                                    }
+                                }
+                        }
+                    }
             } else {
                 NavigationStack {
                     panelBody
@@ -53,9 +63,14 @@ struct AskView: View {
                             if !qaService.messages.isEmpty {
                                 ToolbarItem(placement: .topBarLeading) {
                                     Button("Clear", role: .destructive) {
-                                        qaService.clearConversation()
+                                        confirmingClear = true
                                     }
-                                    .font(.subheadline)
+                                    .confirmationDialog("Clear this conversation?", isPresented: $confirmingClear, titleVisibility: .visible) {
+                                        Button("Clear", role: .destructive) { qaService.clearConversation() }
+                                        Button("Cancel", role: .cancel) {}
+                                    } message: {
+                                        Text("All questions and answers for this paper are removed.")
+                                    }
                                 }
                             }
                             ToolbarItem(placement: .topBarTrailing) {
@@ -64,6 +79,8 @@ struct AskView: View {
                                 }
                             }
                         }
+                        // Pushed inside this sheet rather than stacking a second one on top.
+                        .navigationDestination(isPresented: $showEngineSettings) { AIModelSettingsView() }
                 }
             }
         }
@@ -72,41 +89,14 @@ struct AskView: View {
             // Closing the panel cancels an in-flight Gemini request (and its network stream).
             if qaService.isGenerating { qaService.stopGenerating() }
         }
-        .sheet(isPresented: $showEngineSettings) {
-            NavigationStack {
-                AIModelSettingsView()
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showEngineSettings = false }
-                        }
-                    }
-            }
-        }
     }
 
-    private var sidePanelHeader: some View {
-        HStack {
-            Text("Ask Paper")
-                .font(.headline)
-            Spacer()
-            if !qaService.messages.isEmpty {
-                Button("Clear", role: .destructive) {
-                    qaService.clearConversation()
-                }
-                .font(.subheadline)
-            }
-            Button {
-                onCloseSidePanel?()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close Ask Paper")
-        }
-        .padding(.horizontal, Self.hInset)
-        .padding(.vertical, 10)
+    private func openEngineSettings() {
+        #if targetEnvironment(macCatalyst)
+        MacSettingsWindow.open(using: openWindow, pane: .assistant)
+        #else
+        showEngineSettings = true
+        #endif
     }
 
     private var panelBody: some View {
@@ -327,7 +317,7 @@ struct AskView: View {
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                            Button("Gemini settings") { showEngineSettings = true }
+                            Button("Gemini settings") { openEngineSettings() }
                                 .font(.caption)
                         }
                         if let label = message.engineLabel, !message.offersOnDeviceRetry {
@@ -444,7 +434,7 @@ struct AskView: View {
                     Toggle("Search the web", isOn: Bindable(settings).webSearch)
                 }
                 Divider()
-                Button("AI model settings…", systemImage: "gearshape") { showEngineSettings = true }
+                Button("AI model settings…", systemImage: "gearshape") { openEngineSettings() }
             } label: {
                 Label(
                     settings.engine == .gemini

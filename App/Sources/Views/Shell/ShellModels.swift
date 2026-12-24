@@ -24,6 +24,7 @@ enum SidebarDestination: Hashable, Identifiable, Sendable {
     case collection(UUID)
     case highlightsAndNotes
     case topic([String])
+    case recentlyDeleted
 
     var id: String {
         switch self {
@@ -35,6 +36,7 @@ enum SidebarDestination: Hashable, Identifiable, Sendable {
         case .collection(let uuid): "collection.\(uuid.uuidString)"
         case .highlightsAndNotes: "notes.highlights"
         case .topic(let path): "topic.\(path.joined(separator: "/"))"
+        case .recentlyDeleted: "library.recentlyDeleted"
         }
     }
 
@@ -46,7 +48,7 @@ enum SidebarDestination: Hashable, Identifiable, Sendable {
         case .books: .books
         case .finished: .finished
         case .collection(let id): .collection(id)
-        case .highlightsAndNotes, .topic: nil
+        case .highlightsAndNotes, .topic, .recentlyDeleted: nil
         }
     }
 
@@ -60,6 +62,7 @@ enum SidebarDestination: Hashable, Identifiable, Sendable {
         case .collection: "Collection"
         case .highlightsAndNotes: "Notes"
         case .topic(let path): path.last ?? "Topics"
+        case .recentlyDeleted: "Recently Deleted"
         }
     }
 
@@ -73,6 +76,7 @@ enum SidebarDestination: Hashable, Identifiable, Sendable {
         case .collection: "folder"
         case .highlightsAndNotes: "note.text"
         case .topic: "square.stack.3d.up"
+        case .recentlyDeleted: "trash"
         }
     }
 

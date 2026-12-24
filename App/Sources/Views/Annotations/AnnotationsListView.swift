@@ -19,6 +19,8 @@ struct AnnotationsListView: View {
     let papers: [Paper]
     let scopedPaper: Paper?
     @Bindable var annotationStore: AnnotationStore
+    /// Inside the reader's side panel there is no navigation bar, so search and export sit in the list's own header.
+    var isEmbedded = false
     let onJumpToAnnotation: (Paper, Annotation) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -142,6 +144,7 @@ struct AnnotationsListView: View {
     var body: some View {
         let entries = filteredEntries
         return VStack(spacing: 0) {
+            if isEmbedded { embeddedSearchBar }
             filterHeader
 
             if entries.isEmpty {
@@ -205,41 +208,14 @@ struct AnnotationsListView: View {
             }
         }
         .macListLayout()
-        .navigationTitle(scopedPaper == nil ? "Notes" : "Paper Notes")
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $searchQuery, prompt: "Search highlights, notes, tags")
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if let checklistPaper, annotationStore.annotations(for: checklistPaper.id).contains(where: \.isIssue) {
-                    Button {
-                        UIPasteboard.general.string = annotationStore.issuesChecklist(for: checklistPaper)
-                        copiedChecklistConfirmation = true
-                    } label: {
-                        Label("Copy Issues as Checklist", systemImage: "checklist")
-                    }
-                }
-                if !filteredEntries.isEmpty {
-                    Menu {
-                        ShareLink(
-                            item: markdownToExport,
-                            subject: Text(scopedPaper?.title ?? "PaperVoice Highlights"),
-                            preview: SharePreview("Highlights.md")
-                        ) {
-                            Label("Share Markdown", systemImage: "square.and.arrow.up")
-                        }
-
-                        Button {
-                            UIPasteboard.general.string = markdownToExport
-                            copiedConfirmation = true
-                        } label: {
-                            Label("Copy Markdown", systemImage: "doc.on.doc")
-                        }
-                    } label: {
-                        Label("Export", systemImage: "square.and.arrow.up")
-                    }
-                }
-            }
-        }
+        .modifier(NavigationChrome(
+            isEnabled: !isEmbedded,
+            title: scopedPaper == nil ? "Notes" : "Paper Notes",
+            searchQuery: $searchQuery
+        ) {
+            checklistButton
+            exportMenu
+        })
         .alert("Copied Markdown", isPresented: $copiedConfirmation) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -262,6 +238,87 @@ struct AnnotationsListView: View {
                     annotationStore.deleteAnnotation(id: item.annotation.id, paper: item.paper)
                 }
             )
+        }
+    }
+
+    private struct NavigationChrome<Actions: View>: ViewModifier {
+        let isEnabled: Bool
+        let title: String
+        @Binding var searchQuery: String
+        @ViewBuilder let actions: Actions
+
+        func body(content: Content) -> some View {
+            if isEnabled {
+                content
+                    .navigationTitle(title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .searchable(text: $searchQuery, prompt: "Search highlights, notes, tags")
+                    .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { actions } }
+            } else {
+                content
+            }
+        }
+    }
+
+    private var embeddedSearchBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("Search notes", text: $searchQuery)
+                    .textFieldStyle(.plain)
+                if !searchQuery.isEmpty {
+                    Button("Clear Search", systemImage: "xmark.circle.fill") { searchQuery = "" }
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color(.tertiarySystemFill), in: Capsule())
+            checklistButton
+            exportMenu
+        }
+        .labelStyle(.iconOnly)
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+        .background(Color(.secondarySystemBackground).opacity(0.55))
+    }
+
+    @ViewBuilder
+    private var checklistButton: some View {
+        if let checklistPaper, annotationStore.annotations(for: checklistPaper.id).contains(where: \.isIssue) {
+            Button {
+                UIPasteboard.general.string = annotationStore.issuesChecklist(for: checklistPaper)
+                copiedChecklistConfirmation = true
+            } label: {
+                Label("Copy Issues as Checklist", systemImage: "checklist")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var exportMenu: some View {
+        if !filteredEntries.isEmpty {
+            Menu {
+                ShareLink(
+                    item: markdownToExport,
+                    subject: Text(scopedPaper?.title ?? "PaperVoice Highlights"),
+                    preview: SharePreview("Highlights.md")
+                ) {
+                    Label("Share Markdown", systemImage: "square.and.arrow.up")
+                }
+
+                Button {
+                    UIPasteboard.general.string = markdownToExport
+                    copiedConfirmation = true
+                } label: {
+                    Label("Copy Markdown", systemImage: "doc.on.doc")
+                }
+            } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+            }
         }
     }
 

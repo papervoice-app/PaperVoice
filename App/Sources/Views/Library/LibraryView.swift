@@ -33,7 +33,7 @@ struct LibraryView: View {
     @State private var coverService = CoverService()
     @State private var searchQuery = ""
     @State private var isSearchPresented = false
-    @State private var sortOrder: LibrarySortOrder = .recentlyOpened
+    @AppStorage("librarySortOrder") private var sortOrder: LibrarySortOrder = .recentlyOpened
     @State private var selectedCollectionID: UUID?
 
     @State private var showingFileImporter = false
@@ -42,6 +42,7 @@ struct LibraryView: View {
     @State private var similarFor: Paper?
     @State private var topicTarget: Paper?
     @State private var showingTopics = false
+    @State private var showingRecentlyDeleted = false
     private let linkImportService = LinkImportService.shared
     @State private var showingSettings = false
     @State private var showingNewCollectionAlert = false
@@ -218,122 +219,63 @@ struct LibraryView: View {
 
     @ToolbarContentBuilder
     private var libraryToolbar: some ToolbarContent {
-        #if targetEnvironment(macCatalyst)
-        // One standard toolbar group on the Mac: sort, layout, and a single Add menu.
-        ToolbarItemGroup(placement: .primaryAction) {
-            if syncService.isSyncing {
-                ProgressView()
-                    .controlSize(.small)
-            }
-
-            Menu {
-                Picker("Sort", selection: $sortOrder) {
-                    ForEach(LibrarySortOrder.allCases) { order in
-                        Text(order.displayName).tag(order)
-                    }
-                }
-            } label: {
-                Label("Sort", systemImage: "arrow.up.arrow.down")
-            }
-            .help("Sort")
-
-            Button {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                    layoutModeRaw = (layoutMode == .grid ? LibraryLayoutMode.list : .grid).rawValue
-                }
-            } label: {
-                Label(
-                    layoutMode == .grid ? "List View" : "Grid View",
-                    systemImage: layoutMode == .grid ? LibraryLayoutMode.list.systemImage : LibraryLayoutMode.grid.systemImage
-                )
-            }
-            .help(layoutMode == .grid ? "Switch to list view" : "Switch to grid view")
-
-            Menu {
-                Button {
-                    showingFileImporter = true
-                } label: {
-                    Label("Import Documents…", systemImage: "doc.badge.plus")
-                }
-                Button {
-                    addFromLinkText = ""
-                    showingAddFromLink = true
-                } label: {
-                    Label("Add from Link…", systemImage: "link")
-                }
-            } label: {
-                Label("Add", systemImage: "plus")
-            }
-            .help("Add")
-        }
-        #else
-        ToolbarItemGroup(placement: .topBarLeading) {
-            Menu {
-                Picker("Sort", selection: $sortOrder) {
-                    ForEach(LibrarySortOrder.allCases) { order in
-                        Text(order.displayName).tag(order)
-                    }
-                }
-            } label: {
-                Label("Sort", systemImage: "arrow.up.arrow.down")
-            }
-
-            Button {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
-                    layoutModeRaw = (layoutMode == .grid ? LibraryLayoutMode.list : .grid).rawValue
-                }
-            } label: {
-                Label(
-                    layoutMode == .grid ? "List View" : "Grid View",
-                    systemImage: layoutMode == .grid ? LibraryLayoutMode.list.systemImage : LibraryLayoutMode.grid.systemImage
-                )
-            }
-            .accessibilityLabel(layoutMode == .grid ? "Switch to list view" : "Switch to grid view")
-        }
-
         ToolbarItemGroup(placement: .topBarTrailing) {
             if syncService.isSyncing {
                 ProgressView()
                     .controlSize(.small)
             }
+            addMenu
+            viewOptionsMenu
+        }
+    }
 
-            Menu {
-                Button {
-                    showingFileImporter = true
-                } label: {
-                    Label("Import Documents…", systemImage: "doc.badge.plus")
-                }
-                Button {
-                    addFromLinkText = ""
-                    showingAddFromLink = true
-                } label: {
-                    Label("Add from Link…", systemImage: "link")
-                }
-            } label: {
-                Label("Add", systemImage: "plus")
-            } primaryAction: {
+    private var addMenu: some View {
+        Menu {
+            Button("Import Documents…", systemImage: "doc.badge.plus") {
                 showingFileImporter = true
             }
+            Button("Add from Link…", systemImage: "link") {
+                addFromLinkText = ""
+                showingAddFromLink = true
+            }
+        } label: {
+            Label("Add", systemImage: "plus")
+        }
+        .help("Add")
+    }
 
-            if !isEmbeddedInSplitView {
-                Button {
-                    showingTopics = true
-                } label: {
-                    Label("Topics", systemImage: "square.stack.3d.up")
-                }
-
-                Button {
-                    showingSettings = true
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
+    /// Layout and sort order. On iPhone, which has no sidebar, it also holds the way to Topics,
+    /// Recently Deleted and Settings.
+    private var viewOptionsMenu: some View {
+        Menu {
+            Picker("Layout", selection: $layoutModeRaw) {
+                ForEach(LibraryLayoutMode.allCases) { mode in
+                    Label(mode.displayName, systemImage: mode.systemImage).tag(mode.rawValue)
                 }
             }
+            .pickerStyle(.inline)
+
+            Picker("Sort By", selection: $sortOrder) {
+                ForEach(LibrarySortOrder.allCases) { order in
+                    Text(order.displayName).tag(order)
+                }
+            }
+            .pickerStyle(.inline)
+
+            if !isEmbeddedInSplitView {
+                Divider()
+                Button("Topics", systemImage: "square.stack.3d.up") { showingTopics = true }
+                Button("Recently Deleted", systemImage: "trash") { showingRecentlyDeleted = true }
+                Button("Settings", systemImage: "gearshape") { showingSettings = true }
+            }
+        } label: {
+            Label(isEmbeddedInSplitView ? "View Options" : "More", systemImage: isEmbeddedInSplitView ? "line.3.horizontal.decrease" : "ellipsis")
         }
-        #endif
+        .help("View Options")
     }
 
     private var anySheetPresented: Bool {
-        showingSettings || detailTargetPaper != nil || collectionTargetPaper != nil
+        showingSettings || showingRecentlyDeleted || detailTargetPaper != nil || collectionTargetPaper != nil
     }
 
     private var trimmedSearchQuery: String {
@@ -448,6 +390,7 @@ struct LibraryView: View {
         }
         .onChange(of: externalDismissSheetTrigger) { _, _ in
             showingSettings = false
+            showingRecentlyDeleted = false
             detailTargetPaper = nil
             collectionTargetPaper = nil
         }
@@ -467,22 +410,21 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $showingSettings) {
+            SettingsScreen(
+                engineManager: engineManager,
+                playback: playback,
+                libraryStore: libraryStore,
+                syncService: syncService
+            )
+        }
+        .sheet(isPresented: $showingRecentlyDeleted) {
             NavigationStack {
-                SettingsView(
-                    engineManager: engineManager,
-                    playback: playback,
-                    libraryStore: libraryStore,
-                    syncService: syncService
-                )
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Done") { showingSettings = false }
+                RecentlyDeletedView(libraryStore: libraryStore)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Done") { showingRecentlyDeleted = false }
+                        }
                     }
-                }
-            }
-            .onKeyPress(.escape) {
-                showingSettings = false
-                return .handled
             }
         }
         .sheet(item: $detailTargetPaper) { paper in
@@ -527,7 +469,7 @@ struct LibraryView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Its highlights and notes are deleted too. This can't be undone.")
+            Text("It moves to Recently Deleted with its highlights and notes. You can restore it for \(DeletedPaperArchive.retentionDays) days.")
         }
         .sheet(item: $collectionTargetPaper) { paper in
             PaperCollectionsSheet(paper: paper, libraryStore: libraryStore)
@@ -638,6 +580,7 @@ struct LibraryView: View {
                         activePlaybackPaperID: playback.paper?.id,
                         isPlaybackActive: playback.isPlaying,
                         livePlaybackFraction: playback.utterances.isEmpty ? nil : playback.progressFraction,
+                        playbackSpeed: playback.speed,
                         horizontalPadding: horizontalSectionPadding,
                         maxCardWidth: isEmbeddedInSplitView ? 304 : nil,
                         onOpen: { paper in
@@ -731,7 +674,8 @@ struct LibraryView: View {
                 }
             }
             .padding(.top, 8)
-            .padding(.bottom, 96)
+            // Room for the floating tab bar on iPhone; the sidebar layouts have none.
+            .padding(.bottom, isEmbeddedInSplitView ? 24 : 96)
         }
         .background(Color(.systemGroupedBackground))
     }
@@ -764,6 +708,7 @@ struct LibraryView: View {
                         activePlaybackPaperID: playback.paper?.id,
                         isPlaybackActive: playback.isPlaying,
                         livePlaybackFraction: playback.utterances.isEmpty ? nil : playback.progressFraction,
+                        playbackSpeed: playback.speed,
                         horizontalPadding: 0,
                         maxCardWidth: isEmbeddedInSplitView ? 292 : nil,
                         onOpen: { paper in

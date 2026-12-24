@@ -45,10 +45,9 @@ extension SpeechEngineManager {
 
     /// One-line description of what an engine is like.
     func engineStatusLine(_ choice: VoiceEngineChoice) -> String {
-        let size = estimatedDownloadSize(for: choice) ?? ""
         switch choice {
-        case .kokoro: return "Natural, on-device, \(size)"
-        case .pocket: return "Most natural, experimental, \(size)"
+        case .kokoro: return "Natural, on-device"
+        case .pocket: return "Most natural, experimental"
         case .apple: return "Built in, no download"
         }
     }

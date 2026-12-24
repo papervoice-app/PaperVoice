@@ -14,7 +14,7 @@ struct LibrarySidebarView: View {
     var body: some View {
         List(selection: $selection) {
             Section("Library") {
-                ForEach(SidebarDestination.librarySections) { item in
+                ForEach(librarySections) { item in
                     NavigationLink(value: item) {
                         Label(item.title, systemImage: item.systemImage)
                     }
@@ -138,6 +138,12 @@ struct LibrarySidebarView: View {
         }
     }
 
+    /// Recently Deleted appears only while it holds something, or while it is the screen being shown.
+    private var librarySections: [SidebarDestination] {
+        let showsDeleted = !libraryStore.recentlyDeleted.isEmpty || selection == .recentlyDeleted
+        return SidebarDestination.librarySections + (showsDeleted ? [.recentlyDeleted] : [])
+    }
+
     private func count(for destination: SidebarDestination) -> Int {
         switch destination {
         case .continueReading:
@@ -155,6 +161,8 @@ struct LibrarySidebarView: View {
             libraryStore.papers.filter { libraryStore.progressFraction(for: $0) >= 0.98 }.count
         case .collection(let id):
             libraryStore.collections.first(where: { $0.id == id })?.paperIDs.count ?? 0
+        case .recentlyDeleted:
+            libraryStore.recentlyDeleted.count
         case .highlightsAndNotes, .topic:
             0
         }

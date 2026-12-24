@@ -83,11 +83,20 @@ extension View {
 enum MacSettingsWindow {
     private static var sessionID: String?
 
+    /// The page the window shows; `open` can change it while the window is already up.
+    @Observable
+    final class Selection {
+        var pane: SettingsPane? = .voice
+    }
+
+    static let selection = Selection()
+
     fileprivate static func register(_ scene: UIWindowScene) {
         sessionID = scene.session.persistentIdentifier
     }
 
-    static func open(using openWindow: OpenWindowAction) {
+    static func open(using openWindow: OpenWindowAction, pane: SettingsPane? = nil) {
+        if let pane { selection.pane = pane }
         if let sessionID,
            let scene = UIApplication.shared.connectedScenes.first(where: { $0.session.persistentIdentifier == sessionID }) {
             UIApplication.shared.requestSceneSessionActivation(scene.session, userActivity: nil, options: nil, errorHandler: nil)
@@ -126,17 +135,33 @@ struct MacSettingsWindowView: View {
     var libraryStore: LibraryStore
     var syncService: SyncService
 
+    @Bindable private var selection = MacSettingsWindow.selection
+
     var body: some View {
-        NavigationStack {
-            SettingsView(
-                engineManager: engineManager,
-                playback: playback,
-                libraryStore: libraryStore,
-                syncService: syncService
-            )
+        NavigationSplitView {
+            List(SettingsPane.allCases, selection: $selection.pane) { pane in
+                Label(pane.title, systemImage: pane.systemImage)
+                    .tag(pane)
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(200)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            let pane = selection.pane ?? .voice
+            NavigationStack {
+                SettingsPaneView(
+                    pane: pane,
+                    engineManager: engineManager,
+                    playback: playback,
+                    libraryStore: libraryStore,
+                    syncService: syncService
+                )
+            }
+            .id(pane)
         }
-        .frame(minWidth: 520, minHeight: 480)
-        .macWindowChrome(minimumSize: CGSize(width: 520, height: 480))
+        .appliesSpeechSettings(engineManager: engineManager, playback: playback)
+        .frame(minWidth: 700, minHeight: 480)
+        .macWindowChrome(minimumSize: CGSize(width: 700, height: 480))
         .background(SceneReporter { MacSettingsWindow.register($0) })
     }
 }

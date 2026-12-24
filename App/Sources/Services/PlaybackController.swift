@@ -63,9 +63,47 @@ final class PlaybackController {
 
     /// Estimated speech time left at the current speed, from the same timeline the lock screen uses.
     var estimatedRemainingSeconds: Double? {
+        estimatedRemainingSeconds(at: currentUtteranceIndex)
+    }
+
+    func estimatedRemainingSeconds(at utteranceIndex: Int) -> Double? {
         guard !utterances.isEmpty, let total = utteranceStartSeconds.last else { return nil }
-        let index = min(max(currentUtteranceIndex, 0), utteranceStartSeconds.count - 1)
+        let index = min(max(utteranceIndex, 0), utteranceStartSeconds.count - 1)
         return max(0, total - utteranceStartSeconds[index]) / max(speed, 0.1)
+    }
+
+    // MARK: - Sleep timer
+
+    enum SleepTimer: Equatable {
+        case at(Date)
+        case endOfSection
+    }
+
+    static let sleepTimerMinutes = [5, 15, 30, 45, 60]
+
+    private(set) var sleepTimer: SleepTimer?
+    @ObservationIgnored private var sleepTimerTask: Task<Void, Never>?
+
+    func startSleepTimer(minutes: Int) {
+        cancelSleepTimer()
+        sleepTimer = .at(.now.addingTimeInterval(Double(minutes) * 60))
+        sleepTimerTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(minutes * 60))
+            guard !Task.isCancelled, let self else { return }
+            sleepTimer = nil
+            if isPlaying { pause() }
+        }
+    }
+
+    func sleepAtEndOfSection() {
+        cancelSleepTimer()
+        sleepTimer = .endOfSection
+    }
+
+    func cancelSleepTimer() {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        sleepTimer = nil
     }
 
     var progressFraction: Double {
@@ -183,7 +221,7 @@ final class PlaybackController {
         )
 
         self.utterances = built
-        libraryStore.saveUtteranceCount(built.count, for: paper.id)
+        libraryStore.saveScriptLength(utterances: built.count, seconds: utteranceStartSeconds.last ?? 0, for: paper.id)
         self.headingUtteranceIndices = built.enumerated().compactMap { idx, utt in
             utt.kind == .heading ? idx : nil
         }
@@ -516,6 +554,12 @@ final class PlaybackController {
             currentUtteranceIndex = nextIndex
             saveCurrentProgress()
             updateNowPlayingInfo()
+            if sleepTimer == .endOfSection, headingUtteranceIndices.contains(nextIndex) {
+                // Drop the queued audio, so playing again starts the next section from its heading.
+                cancelSleepTimer()
+                stopPlaybackAndResetQueue(preserveTasksInRange: nextIndex ..< min(utterances.count, nextIndex + 4))
+                return
+            }
             if let engine = activeEngine {
                 ensurePrefetch(from: nextIndex, engine: engine, voiceID: activeVoiceID)
             }
@@ -523,6 +567,7 @@ final class PlaybackController {
         } else {
             isPlaying = false
             hasQueuedSession = false
+            if sleepTimer == .endOfSection { cancelSleepTimer() }
             updateNowPlayingInfo()
         }
     }
@@ -1022,7 +1067,7 @@ final class PlaybackController {
         }
 
         self.utterances = built
-        libraryStore.saveUtteranceCount(built.count, for: paperID)
+        libraryStore.saveScriptLength(utterances: built.count, seconds: utteranceStartSeconds.last ?? 0, for: paperID)
         self.headingUtteranceIndices = built.enumerated().compactMap { idx, utt in
             utt.kind == .heading ? idx : nil
         }
@@ -1098,10 +1143,11 @@ final class PlaybackController {
         var activeHeading = "Beginning"
         for block in paper.blocks {
             if case .heading(_, let number, let text) = block.kind {
+                let title = HeadingTitle.display(text)
                 if let number, !number.isEmpty {
-                    activeHeading = "\(number) \(text)"
+                    activeHeading = "\(number) \(title)"
                 } else {
-                    activeHeading = text
+                    activeHeading = title
                 }
             }
             result[block.id] = activeHeading

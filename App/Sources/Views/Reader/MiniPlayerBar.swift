@@ -1,3 +1,4 @@
+import PaperModel
 import SwiftUI
 
 struct MiniPlayerBar: View {
@@ -87,16 +88,19 @@ struct MiniPlayerBar: View {
         .frame(height: 24)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Playback progress")
-        .accessibilityValue("\(Int((displayedFraction * 100).rounded())) percent")
+        .accessibilityValue("\(Int((displayedFraction * 100).rounded())) percent, \(remainingText(at: playback.currentUtteranceIndex))")
+        .accessibilityAdjustableAction { direction in
+            let count = playback.utterances.count
+            guard count > 0 else { return }
+            let step = max(1, count / 20)
+            let target = playback.currentUtteranceIndex + (direction == .increment ? step : -step)
+            playback.jumpToUtterance(at: min(count - 1, max(0, target)), autoPlay: playback.isPlaying)
+        }
     }
 
     private var statusText: some View {
-        let displayIndex: Int = {
-            if let scrubFraction, !playback.utterances.isEmpty {
-                return Int((scrubFraction * Double(max(playback.utterances.count - 1, 0))).rounded()) + 1
-            }
-            return playback.currentUtteranceIndex + 1
-        }()
+        let index = scrubFraction.map { Int(($0 * Double(max(playback.utterances.count - 1, 0))).rounded()) }
+            ?? playback.currentUtteranceIndex
         let content = VStack(alignment: .leading, spacing: 2) {
             Text(playback.currentSectionTitle ?? playback.paper?.title ?? "Ready")
                 .font(.caption.weight(.semibold))
@@ -108,8 +112,10 @@ struct MiniPlayerBar: View {
                 } else if playback.utterances.isEmpty {
                     Text("No speakable text")
                 } else {
-                    Text("\(displayIndex) / \(playback.utterances.count)")
+                    Text(remainingText(at: index))
                         .monospacedDigit()
+                        .lineLimit(1)
+                    sleepTimerStatus
                 }
                 if playback.isSynthesizing {
                     ProgressView()
@@ -141,15 +147,17 @@ struct MiniPlayerBar: View {
                 Button("Next Section", systemImage: "forward.end") {
                     playback.nextSection()
                 }
+                Divider()
+                SleepTimerMenu(playback: playback)
             } label: {
-                Image(systemName: "list.bullet.below.rectangle")
+                Image(systemName: "ellipsis")
                     .font(.body)
                     .frame(minWidth: 38, minHeight: 38)
                     .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
             .hoverEffect(.highlight)
-            .accessibilityLabel("Section navigation")
+            .accessibilityLabel("Sections and sleep timer")
 
             Button {
                 playback.previousSentence()
@@ -221,6 +229,34 @@ struct MiniPlayerBar: View {
         }
     }
 
+    private func remainingText(at index: Int) -> String {
+        guard let seconds = playback.estimatedRemainingSeconds(at: index) else { return "" }
+        let time = ListeningTime.text(seconds: seconds)
+        // Next to the sleep timer there is no room for the word on iPhone.
+        return playback.sleepTimer != nil && horizontalSizeClass != .regular ? time : "\(time) left"
+    }
+
+    @ViewBuilder
+    private var sleepTimerStatus: some View {
+        switch playback.sleepTimer {
+        case .at(let date):
+            HStack(spacing: 3) {
+                Image(systemName: "moon.fill")
+                Text(timerInterval: Date.now ... max(date, .now), countsDown: true)
+                    .monospacedDigit()
+            }
+            .foregroundStyle(.tint)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Sleep timer")
+        case .endOfSection:
+            Image(systemName: "moon.fill")
+                .foregroundStyle(.tint)
+                .accessibilityLabel("Pauses at the end of this section")
+        case nil:
+            EmptyView()
+        }
+    }
+
     private func formatSpeed(_ value: Double) -> String {
         if value.truncatingRemainder(dividingBy: 1) == 0 {
             return String(format: "%.0fx", value)
@@ -229,6 +265,25 @@ struct MiniPlayerBar: View {
         } else {
             return String(format: "%.2fx", value)
         }
+    }
+}
+
+/// Pauses playback after a while, or when the current section ends. Used by the player and the Playback menu.
+struct SleepTimerMenu: View {
+    let playback: PlaybackController
+
+    var body: some View {
+        Menu("Sleep Timer", systemImage: playback.sleepTimer == nil ? "moon" : "moon.fill") {
+            if playback.sleepTimer != nil {
+                Button("Turn Off", systemImage: "xmark") { playback.cancelSleepTimer() }
+                Divider()
+            }
+            ForEach(PlaybackController.sleepTimerMinutes, id: \.self) { minutes in
+                Button(minutes == 60 ? "1 Hour" : "\(minutes) Minutes") { playback.startSleepTimer(minutes: minutes) }
+            }
+            Button("End of Section") { playback.sleepAtEndOfSection() }
+        }
+        .disabled(playback.utterances.isEmpty)
     }
 }
 

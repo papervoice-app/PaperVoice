@@ -245,11 +245,12 @@ struct PaperDetailSheet: View {
     }
 
     private func statsGrid(metrics: PaperMetrics) -> some View {
+        let seconds = libraryStore.listeningSeconds(for: paper) ?? Double(metrics.estimatedMinutes) * 60
         let items: [(String, String, String)] = [
             ("Pages", metrics.pageCount.map { "\($0)" } ?? "—", "doc.on.doc"),
             ("Sections", "\(metrics.sectionCount)", "list.bullet.indent"),
             ("Figures", "\(metrics.figureCount)", "photo.on.rectangle"),
-            ("Audio", metrics.estimatedMinutes > 0 ? "~\(metrics.estimatedMinutes)m" : "—", "headphones")
+            ("Audio", seconds > 0 ? ListeningTime.text(seconds: seconds) : "—", "headphones")
         ]
 
         return LazyVGrid(

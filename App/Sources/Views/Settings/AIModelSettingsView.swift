@@ -166,6 +166,7 @@ struct AIModelSettingsView: View {
                                 Image(systemName: "arrow.down.circle")
                                     .foregroundStyle(.tint)
                             }
+                            .macRowPadding(5)
                         }
                     }
                 }

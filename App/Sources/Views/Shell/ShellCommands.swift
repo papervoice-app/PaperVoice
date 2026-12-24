@@ -36,6 +36,11 @@ struct ReaderCommandActions {
     var highlightCurrentSentence: (() -> Void)?
     var toggleOriginalPDF: (() -> Void)?
     var dismissSheet: (() -> Bool)?
+    var showContents: (() -> Void)?
+    var toggleAsk: (() -> Void)?
+    var toggleNotes: (() -> Void)?
+    var showPaperInfo: (() -> Void)?
+    var showSimilarPapers: (() -> Void)?
 }
 
 private struct WindowCommandActionsKey: FocusedValueKey {
@@ -83,15 +88,18 @@ struct PaperVoiceCommands: Commands {
             .disabled(windowActions == nil)
             #endif
 
-            Button(readerActions?.toggleFindInPaper != nil ? "Find in Paper" : "Search Library", systemImage: "magnifyingglass") {
-                if let toggleFind = readerActions?.toggleFindInPaper {
-                    toggleFind()
-                } else {
-                    windowActions?.focusSearch?()
-                }
+            // ⌘F searches what is on screen: the open paper, or else the library.
+            if let findInPaper = readerActions?.toggleFindInPaper {
+                Button("Find in Paper", systemImage: "magnifyingglass", action: findInPaper)
+                    .keyboardShortcut("f", modifiers: .command)
+                Button("Search Library", systemImage: "books.vertical") { windowActions?.focusSearch?() }
+                    .keyboardShortcut("f", modifiers: [.command, .option])
+                    .disabled(windowActions?.focusSearch == nil)
+            } else {
+                Button("Search Library", systemImage: "magnifyingglass") { windowActions?.focusSearch?() }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .disabled(windowActions?.focusSearch == nil)
             }
-            .keyboardShortcut("f", modifiers: .command)
-            .disabled(readerActions?.toggleFindInPaper == nil && windowActions?.focusSearch == nil)
 
             if let openInWindow = windowActions?.openSelectedInNewWindow {
                 Button("Open in New Window", systemImage: "macwindow.badge.plus") {
@@ -110,7 +118,44 @@ struct PaperVoiceCommands: Commands {
         #else
         CommandMenu("View") { viewMenuItems }
         #endif
+        paperMenu
         playbackMenu
+    }
+
+    /// Everything that acts on the open paper.
+    private var paperMenu: some Commands {
+        CommandMenu("Paper") {
+            Button("Contents", systemImage: "list.bullet.indent") { readerActions?.showContents?() }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(readerActions?.showContents == nil)
+            Button("Ask", systemImage: "sparkles") { readerActions?.toggleAsk?() }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .disabled(readerActions?.toggleAsk == nil)
+            Button("Notes", systemImage: "note.text") { readerActions?.toggleNotes?() }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(readerActions?.toggleNotes == nil)
+
+            Divider()
+
+            Button("Highlight Current Sentence", systemImage: "highlighter") {
+                readerActions?.highlightCurrentSentence?()
+            }
+            .keyboardShortcut("h", modifiers: [.command, .shift])
+            .disabled(readerActions?.highlightCurrentSentence == nil || playback.currentUtterance == nil)
+            Button("Toggle Original PDF", systemImage: "doc.richtext") {
+                readerActions?.toggleOriginalPDF?()
+            }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+            .disabled(readerActions?.toggleOriginalPDF == nil)
+
+            Divider()
+
+            Button("Similar Papers", systemImage: "sparkles.rectangle.stack") { readerActions?.showSimilarPapers?() }
+                .disabled(readerActions?.showSimilarPapers == nil)
+            Button("Paper Info", systemImage: "info.circle") { readerActions?.showPaperInfo?() }
+                .keyboardShortcut("i", modifiers: .command)
+                .disabled(readerActions?.showPaperInfo == nil)
+        }
     }
 
     @ViewBuilder
@@ -126,14 +171,6 @@ struct PaperVoiceCommands: Commands {
             }
             .keyboardShortcut("2", modifiers: .command)
             .disabled(windowActions?.setLayoutMode == nil)
-
-            #if targetEnvironment(macCatalyst)
-            Button("Toggle Original PDF", systemImage: "doc.richtext") {
-                readerActions?.toggleOriginalPDF?()
-            }
-            .keyboardShortcut("d", modifiers: [.command, .shift])
-            .disabled(readerActions?.toggleOriginalPDF == nil)
-            #endif
 
             Divider()
 
@@ -249,11 +286,7 @@ struct PaperVoiceCommands: Commands {
 
             Divider()
 
-            Button("Highlight Current Sentence", systemImage: "highlighter") {
-                readerActions?.highlightCurrentSentence?()
-            }
-            .keyboardShortcut("h", modifiers: [.command, .shift])
-            .disabled(readerActions?.highlightCurrentSentence == nil || playback.currentUtterance == nil)
+            SleepTimerMenu(playback: playback)
         }
     }
 

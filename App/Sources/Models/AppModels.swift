@@ -32,17 +32,21 @@ struct LibraryMetadata: Codable, Equatable, Sendable {
     var deleted: [PaperTombstone]
     var lastOpened: [String: Date]?
     var utteranceCounts: [String: Int]?
+    /// Estimated speech time of each paper at normal speed.
+    var listeningSeconds: [String: Double]?
 
     init(
         collections: [PaperCollection] = [],
         deleted: [PaperTombstone] = [],
         lastOpened: [String: Date]? = nil,
-        utteranceCounts: [String: Int]? = nil
+        utteranceCounts: [String: Int]? = nil,
+        listeningSeconds: [String: Double]? = nil
     ) {
         self.collections = collections
         self.deleted = deleted
         self.lastOpened = lastOpened
         self.utteranceCounts = utteranceCounts
+        self.listeningSeconds = listeningSeconds
     }
 }
 
