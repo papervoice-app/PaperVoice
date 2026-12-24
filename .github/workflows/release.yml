@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   ipa:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +37,10 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then v="${GITHUB_REF_NAME#v}"; else v="${{ inputs.version }}"; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Metal toolchain
+        # MLX compiles Metal shaders, and Xcode no longer bundles the Metal compiler.
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -85,7 +89,7 @@ jobs:
   mac:
     # Runs after the IPA job so the release already exists when the zip is uploaded.
     needs: ipa
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -101,10 +105,17 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then v="${GITHUB_REF_NAME#v}"; else v="${{ inputs.version }}"; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
+      - name: Install Metal toolchain
+        # MLX compiles Metal shaders, and Xcode no longer bundles the Metal compiler.
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
       - name: Build Mac app
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+          APP_BUILD: ${{ github.run_number }}
         run: |
           xcodebuild -version
           set -o pipefail

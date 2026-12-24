@@ -20,6 +20,12 @@ command -v xcodegen >/dev/null 2>&1 || { echo "error: xcodegen is not installed.
 echo "==> Generating Xcode project..."
 (cd "$APP_DIR" && xcodegen generate --quiet)
 
+# Set at build time: editing Info.plist afterwards would break the signature.
+VERSION_SETTINGS=()
+if [[ -n "${APP_VERSION:-}" ]]; then
+  VERSION_SETTINGS=("MARKETING_VERSION=$APP_VERSION" "CURRENT_PROJECT_VERSION=${APP_BUILD:-1}")
+fi
+
 echo "==> Building PaperVoice for Mac ($CONFIGURATION)..."
 xcodebuild \
   -project "$APP_DIR/PaperVoice.xcodeproj" \
@@ -32,6 +38,7 @@ xcodebuild \
   CODE_SIGN_STYLE=Manual \
   DEVELOPMENT_TEAM= \
   PROVISIONING_PROFILE_SPECIFIER= \
+  ${VERSION_SETTINGS[@]+"${VERSION_SETTINGS[@]}"} \
   -quiet build
 
 [[ -d "$APP_PATH" ]] || { echo "error: built app not found at $APP_PATH" >&2; exit 1; }

@@ -46,6 +46,7 @@
 * PDFs, arXiv papers and EPUB books, rebuilt into a clean, reflowed reading view
 * arXiv papers use arXiv's HTML version, so tables keep their real cells and formulas keep their LaTeX
 * Other PDFs are converted on the device: headers, footers and page numbers removed, two-column pages read in order
+* Equations in PDFs are read from a small image of each one, so they are typeset and spoken properly. This needs either a downloaded model that runs on the device (GLM-OCR or Uzhi-OCR Luma) or a Gemini API key
 * Long PDF books and textbooks read in full; DRM-protected EPUBs are refused with a message
 * Add a paper from an arXiv, ACM, IEEE or DOI link; PaperVoice finds a free copy through OpenAlex, and says so when there isn't one
 * Share a link from Safari or any app with the Add Paper from Link shortcut ([setup](docs/install.md#sharing-links-to-papervoice))
@@ -53,7 +54,8 @@
 **Listening**
 * Two on-device neural voices, Kokoro-82M and Pocket TTS, downloaded on first use; the Apple voices work with no download
 * Background audio, lock-screen and AirPods controls
-* Speed from 0.75x to 2.5x
+* Speed from 0.75x to 2.5x, with the listening time left for each paper
+* Sleep timer: stop after a set time or at the end of the section
 * Formulas spoken as a sentence about what they mean, or symbol by symbol
 * Tables summarised in a sentence or two, or read row by row
 * Abbreviations the paper defines read as words: after "vulnerability detection (VD)", "VD" is read in full
@@ -84,6 +86,8 @@
 **Library**
 * Modelled on Apple Books: covers, a Continue shelf, collections and full-text search
 * Separate Papers, Books and Notes tabs; long PDFs without an abstract go to Books on their own, and any item can be moved
+* Deleted papers stay in Recently Deleted for 30 days, where you can restore them
+* Papers show their date: the arXiv submission month, or the date in the PDF or EPUB
 * Topics sorted on the device with Apple Intelligence, such as Software Engineering › Agentic Testing; edit any paper's topics yourself
 * Similar Papers, Cited by and References for any paper, from Semantic Scholar and OpenAlex
 * iPad sidebar, split view, multiple windows, drag and drop and keyboard shortcuts
@@ -92,6 +96,7 @@
 **Mac**
 * A Mac app for Apple Silicon, built from the same code with Mac Catalyst
 * One window toolbar with an Add menu, and menu bar commands for Add from Link, Toggle Original PDF, Play/Pause and speed
+* A Paper menu for the open paper, and Ask and Notes in a panel beside the text
 * A Settings window on ⌘,
 
 Listen to [41 seconds of the voice](docs/kokoro-sample-r2vul.m4a) reading a heading, a sentence, an equation and a table row from the R2Vul paper.
@@ -167,7 +172,9 @@ The app icon is an Icon Composer file, `App/Resources/AppIcon.icon`, with three 
 
 ## Privacy
 
-No accounts, analytics or ads. Your library stays on your device, and the network is used only when you import from a link, look up similar papers or pick Gemini. Details: [privacy policy](https://papervoice-app.github.io/privacy/).
+No accounts, analytics or ads. Your library stays on your device unless you pick a sync folder. PaperVoice uses the network to import from a link, look up similar papers, and download the voices and equation models you choose from Hugging Face.
+
+Gemini is optional and needs your own API key. Once a key is saved, PaperVoice sends Google images of the equations in your PDFs (unless the equation reader is set to On Device or turned off under AI Model) and titles, authors and abstracts for topic sorting. Questions send the paper's text only when Gemini is the answer engine. Details: [privacy policy](https://papervoice-app.github.io/privacy/).
 
 ## License
 

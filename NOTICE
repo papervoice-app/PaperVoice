@@ -16,6 +16,17 @@ This product includes third-party software under its own license:
   SwiftSoup    https://github.com/scinfu/SwiftSoup            MIT
   SwiftMath    https://github.com/mgriebling/SwiftMath        MIT
   Misaki       https://github.com/hexgrad/misaki              Apache-2.0
+  MLX Swift    https://github.com/ml-explore/mlx-swift        MIT
+  MLX Swift LM https://github.com/ml-explore/mlx-swift-lm     MIT
+  swift-transformers, swift-huggingface, swift-jinja
+               https://github.com/huggingface                 Apache-2.0
+  swift-asn1, swift-collections, swift-crypto, swift-numerics
+               https://github.com/apple                       Apache-2.0
+  EventSource  https://github.com/mattt/EventSource           MIT
+  yyjson       https://github.com/ibireme/yyjson              MIT
+
+Their license texts, and those of the code they include, are in
+THIRD_PARTY_LICENSES.txt, which is also inside the app.
 
 Speech models are not included in this repository or the app. They are
 downloaded only when the user picks that voice, and are covered by their own
@@ -27,6 +38,15 @@ licenses:
 
 Kyutai's terms prohibit using Pocket TTS for voice impersonation or cloning
 without explicit and lawful consent.
+
+Equation models are not included either. PaperVoice downloads GLM-OCR or
+Uzhi-OCR Luma when the user asks for it, and can use a copy of MinerU2.5-Pro
+that the user installs by hand:
+
+  GLM-OCR            https://huggingface.co/zai-org/GLM-OCR                      MIT
+                     (MLX conversion: https://huggingface.co/mlx-community/GLM-OCR-4bit)
+  Uzhi-OCR Luma 3.1  https://huggingface.co/Uzhi-AI/Uzhi-OCR-Luma-3.1            Apache-2.0
+  MinerU2.5-Pro      https://huggingface.co/opendatalab/MinerU2.5-Pro-2605-1.2B  Apache-2.0
 
 The suffix rules and part-of-speech pronunciations in Sources/NeuralTTS are derived
 from Misaki (misaki/en.py and misaki/data/us_gold.json),

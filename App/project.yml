@@ -38,6 +38,13 @@ targets:
       - path: Resources/AppIcon.icon
         type: file
         buildPhase: resources
+      # License texts of the bundled libraries, shipped inside the app.
+      - path: ../NOTICE
+        type: file
+        buildPhase: resources
+      - path: ../THIRD_PARTY_LICENSES.txt
+        type: file
+        buildPhase: resources
     dependencies:
       - package: PaperCore
         product: PaperModel
@@ -79,6 +86,9 @@ targets:
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Resources/PaperVoice-Mac.entitlements
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": Resources/PaperVoice-iOS.entitlements
         GENERATE_INFOPLIST_FILE: YES
+        # Release builds override both (App/scripts/build-ipa.sh and build-mac.sh).
+        MARKETING_VERSION: "1.2.0"
+        CURRENT_PROJECT_VERSION: "1"
         INFOPLIST_KEY_CFBundleDisplayName: PaperVoice
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsMultipleScenes: YES
@@ -92,6 +102,8 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: PaperVoice
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true
