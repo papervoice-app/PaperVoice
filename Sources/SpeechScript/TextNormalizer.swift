@@ -252,7 +252,7 @@ public enum TextNormalizer {
         guard !text.isEmpty else { return "" }
 
         // Normalize non-breaking spaces, zero-width chars, non-breaking hyphens, and footnote daggers
-        var current = text
+        var current = MathLetters.spoken(text)
             .replacingOccurrences(of: "\u{00A0}", with: " ")
             .replacingOccurrences(of: "\u{202F}", with: " ")
             .replacingOccurrences(of: "\u{200B}", with: "")

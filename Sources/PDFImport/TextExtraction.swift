@@ -22,6 +22,20 @@ struct ExtractedSpan: Sendable {
     var isMathFont: Bool
     var isSuperscript: Bool
     var isSubscript: Bool
+    /// Size PDFKit reports for the characters. `fontSize` comes from the nearest drawing operator,
+    /// which for small letters is sometimes a neighbour's.
+    var pointSize: CGFloat?
+    /// Baseline of the drawing operator that starts this span, when there is one of the same size.
+    var ownBaseline: CGFloat?
+    /// Raised or lowered inside a formula, from `pointSize` and the span's own drawing operator.
+    /// Nil when the line was not measured; the two flags above are used then.
+    var mathLevel: MathLevel?
+}
+
+enum MathLevel: Sendable {
+    case base, sub, sup
+    /// Small, but the page does not say whether it is raised or lowered.
+    case unknown
 }
 
 struct ExtractedLine: Sendable {
@@ -460,6 +474,7 @@ enum TextExtractor {
 
         // 2. PDFKit attributedString for Unicode text + precise bounds
         var rawLines: [ExtractedLine] = []
+        var scriptStack = ScriptStack()
         if let attr = page.attributedString, attr.length > 0 {
             let fullString = attr.string as NSString
             let lineStrings = fullString.components(separatedBy: "\n")
@@ -515,12 +530,14 @@ enum TextExtractor {
                             isMonospace: isMono,
                             isMathFont: isMath,
                             isSuperscript: false,
-                            isSubscript: false
+                            isSubscript: false,
+                            pointSize: ptSize
                         ))
                     }
                 }
 
                 guard !spans.isEmpty else { continue }
+                assignOwnBaselines(&spans, textOps: textOps, stack: &scriptStack)
                 let rowSpanGroups = splitSpansByVisualRow(spans)
                 for group in rowSpanGroups {
                     let groupBounds = group.dropFirst().reduce(group[0].bounds) { $0.union($1.bounds) }
@@ -710,6 +727,67 @@ enum TextExtractor {
         return best
     }
 
+    /// The previous span and how many spans before it started at the same place.
+    struct ScriptStack {
+        var size: CGFloat = 0
+        var box = CGRect.null
+        var index = 0
+    }
+
+    /// Finds each span's own drawing operator: same start, same size. A raised and a lowered script
+    /// printed one above the other start at the same x; their operators come in the order of the text.
+    /// PDFKit can break the line between such a pair, so `stack` carries over from one line to the next.
+    static func assignOwnBaselines(_ spans: inout [ExtractedSpan], textOps: [ExtractedTextOp], stack: inout ScriptStack) {
+        for i in spans.indices {
+            guard let size = spans[i].pointSize else { continue }
+            let bounds = spans[i].bounds
+            if abs(stack.size - size) <= 0.6, abs(stack.box.minX - bounds.minX) <= 1.5,
+               abs(stack.box.midY - bounds.midY) <= size * 1.5 {
+                stack.index += 1
+            } else {
+                stack.index = 0
+            }
+            stack.size = size
+            stack.box = bounds
+            let own = textOps.filter {
+                abs($0.fontSize - size) <= 0.6
+                    && abs($0.position.x - bounds.minX) <= 1.5
+                    && $0.position.y > bounds.minY - size * 0.5
+                    && $0.position.y < bounds.maxY
+            }
+            spans[i].ownBaseline = stack.index < own.count ? own[stack.index].position.y : nil
+        }
+    }
+
+    /// Sets `mathLevel` on every span of a finished line. Only formulas inside sentences use it.
+    static func assignMathLevels(_ spans: inout [ExtractedSpan]) {
+        var charsBySize: [CGFloat: Int] = [:]
+        for span in spans {
+            guard let size = span.pointSize else { continue }   // a space added between fragments
+            charsBySize[(size * 2).rounded() / 2, default: 0] += span.text.filter { !$0.isWhitespace }.count
+        }
+        // The line's normal size is the largest one that is more than a stray character. A formula
+        // such as D_construct ∩ D_eval has more small letters than normal ones.
+        let total = charsBySize.values.reduce(0, +)
+        guard total > 0, let normalSize = charsBySize.filter({ $0.value * 10 >= total }).keys.max() else { return }
+        func isSmall(_ span: ExtractedSpan) -> Bool { (span.pointSize ?? 0) <= normalSize * 0.78 }
+
+        let baselines = spans.filter { !isSmall($0) }.compactMap(\.ownBaseline).sorted()
+        let baseline = baselines.isEmpty ? nil : baselines[baselines.count / 2]
+        for i in spans.indices {
+            guard spans[i].pointSize != nil, isSmall(spans[i]) else {
+                spans[i].mathLevel = .base
+                continue
+            }
+            guard let baseline, let own = spans[i].ownBaseline else {
+                spans[i].mathLevel = .unknown
+                continue
+            }
+            let rise = own - baseline
+            spans[i].mathLevel = rise > normalSize * 0.14 ? .sup : rise < -normalSize * 0.08 ? .sub : .unknown
+        }
+    }
+
     private static func buildLine(
         id: Int,
         pageIndex: Int,
@@ -789,7 +867,7 @@ enum TextExtractor {
     }
 
     private static func mergeSameRowFragments(_ lines: [ExtractedLine], pageWidth: CGFloat) -> [ExtractedLine] {
-        guard lines.count > 1 else { return lines }
+        guard !lines.isEmpty else { return lines }
         var result: [ExtractedLine] = []
         let pageMidX = pageWidth * 0.5
 
@@ -850,6 +928,7 @@ enum TextExtractor {
         // Re-index line IDs cleanly
         return result.enumerated().map { idx, l in
             var copy = l
+            assignMathLevels(&copy.spans)
             copy.id = idx
             return copy
         }

@@ -462,6 +462,9 @@ public enum LatexSpeech {
                         parts.append(g)
                     } else if let s = standaloneSymbols[cmd] {
                         parts.append(s)
+                    } else if ["%", "#", "$", "&"].contains(cmd) {
+                        // Escaped printed character; TextNormalizer speaks it.
+                        parts.append(cmd)
                     } else if cmd == " " || cmd == "," || cmd == ";" {
                         parts.append(" ")
                     }
@@ -759,6 +762,25 @@ public enum LatexSpeech {
             }
             if cmd == "}" {
                 return nil
+            }
+
+            // Escaped characters that are printed, and so must be spoken: 33.3\%, \#TP, \$5
+            switch cmd {
+            case "%":
+                return .atom("percent", callable: false)
+            case "#":
+                if case .number? = peek() { return .atom("number", callable: false) }
+                return .atom("number of", callable: false)
+            case "$":
+                if case .number(let amount)? = peek() {
+                    _ = advance()
+                    return .atom("$\(amount)", callable: false)
+                }
+                return .atom("dollars", callable: false)
+            case "&":
+                return .op("and")
+            default:
+                break
             }
 
             // Unknown command: dropped per specification

@@ -204,13 +204,33 @@ enum InlineBuilder {
     private static func convertLineSpans(_ line: ExtractedLine, footnoteMarks: [String: String]) -> [Inline] {
         var out: [Inline] = []
         var mathBuffer = ""
+        var mathPieces: [InlineMathLatex.Piece] = []
         var inMathRun = false
+
+        func appendMath(_ span: ExtractedSpan) {
+            mathBuffer += span.text
+            mathPieces.append(.init(text: span.text, level: mathLevel(of: span)))
+        }
 
         func flushMath() {
             if !mathBuffer.isEmpty {
-                out.append(.math(latex: nil, fallbackText: mathBuffer.trimmingCharacters(in: .whitespaces)))
+                for segment in InlineMathLatex.segments(of: mathPieces) {
+                    switch segment {
+                    case .text(let text):
+                        out.append(.text(text))
+                    case .formula(let pieces):
+                        // Spaces go outside the formula, so it does not stick to the next word.
+                        let text = pieces.map(\.text).joined()
+                        let trimmed = text.trimmingCharacters(in: .whitespaces)
+                        if text.first?.isWhitespace == true { out.append(.text(" ")) }
+                        guard !trimmed.isEmpty else { continue }
+                        out.append(.math(latex: InlineMathLatex.latex(from: pieces), fallbackText: trimmed))
+                        if text.last?.isWhitespace == true { out.append(.text(" ")) }
+                    }
+                }
                 mathBuffer = ""
             }
+            mathPieces = []
             inMathRun = false
         }
 
@@ -224,9 +244,18 @@ enum InlineBuilder {
                 continue
             }
 
+            // A variable set in the text font ("we count N" + lowered "steps") starts a formula too.
+            if !inMathRun, isVariableScript(span), case .text(let before, let style)? = out.last,
+               let variable = trailingVariable(in: before, script: span) {
+                out[out.count - 1] = .text(String(before.dropLast(variable.count)), style: style)
+                mathBuffer = variable
+                mathPieces = [.init(text: variable, level: .base)]
+                inMathRun = true
+            }
+
             // Inline math detection
             let isMathSymbolRun = containsInlineMathSymbol(span.text)
-            let isMathVariableSub = (span.isSubscript || span.isSuperscript) && inMathRun
+            let isMathVariableSub = (span.isSubscript || span.isSuperscript || [.sub, .sup].contains(span.mathLevel)) && inMathRun
             let isSingleItalicVarWithSub: Bool = {
                 guard span.isItalic && trimmed.count == 1 && trimmed.first?.isLetter == true else { return false }
                 let nextIsSubOrSup = idx + 1 < line.spans.count && (line.spans[idx + 1].isSubscript || line.spans[idx + 1].isSuperscript)
@@ -235,13 +264,13 @@ enum InlineBuilder {
 
             if span.isMathFont || isMathSymbolRun || isMathVariableSub || isSingleItalicVarWithSub {
                 inMathRun = true
-                mathBuffer += span.text
+                appendMath(span)
                 continue
             }
 
             // Bridge short math connectors inside an active math run
             if inMathRun && trimmed.count <= 2 && trimmed.allSatisfy({ "=<>+-−,()[]|".contains($0) }) {
-                mathBuffer += span.text
+                appendMath(span)
                 continue
             }
 
@@ -256,6 +285,32 @@ enum InlineBuilder {
         }
         flushMath()
         return out
+    }
+
+    private static func mathLevel(of span: ExtractedSpan) -> MathLevel {
+        span.mathLevel ?? (span.isSubscript ? .sub : span.isSuperscript ? .sup : .base)
+    }
+
+    /// Subscripts, and the few superscripts that are not footnote or reference numbers.
+    private static func isVariableScript(_ span: ExtractedSpan) -> Bool {
+        let text = span.text.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty, text.count <= 12, span.text.first?.isWhitespace == false else { return false }
+        switch mathLevel(of: span) {
+        case .sub: return text.allSatisfy { $0.isLetter || $0.isNumber || ",+-−".contains($0) }
+        case .sup: return ["2", "3", "+", "-", "−"].contains(text)
+        case .base, .unknown: return false
+        }
+    }
+
+    /// The variable a text run ends with: "actions, A" -> "A". A whole word counts only with a
+    /// lowered letter ("Similarity" + "A"), so CO₂ and footnote numbers stay text.
+    private static func trailingVariable(in text: String, script: ExtractedSpan) -> String? {
+        let word = String(text.reversed().prefix { $0.isLetter }.reversed())
+        guard !word.isEmpty else { return nil }
+        if let previous = text.dropLast(word.count).last, !previous.isWhitespace, !"([{,=/".contains(previous) { return nil }
+        if word.count == 1 { return word }
+        let lowered = script.text.trimmingCharacters(in: .whitespaces)
+        return mathLevel(of: script) == .sub && lowered.allSatisfy(\.isLetter) ? word : nil
     }
 
     private static func containsInlineMathSymbol(_ text: String) -> Bool {
