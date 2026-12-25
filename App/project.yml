@@ -87,7 +87,7 @@ targets:
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": Resources/PaperVoice-iOS.entitlements
         GENERATE_INFOPLIST_FILE: YES
         # Release builds override both (App/scripts/build-ipa.sh and build-mac.sh).
-        MARKETING_VERSION: "1.2.0"
+        MARKETING_VERSION: "1.2.1"
         CURRENT_PROJECT_VERSION: "1"
         INFOPLIST_KEY_CFBundleDisplayName: PaperVoice
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
