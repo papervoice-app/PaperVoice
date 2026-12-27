@@ -43,6 +43,17 @@ struct AIModelSettingsView: View {
                 equationModelSection
             }
 
+            // Shown for any answer engine: a saved key can sort topics while answers stay on-device.
+            if settings.hasKey {
+                Section {
+                    Toggle("Sort topics with Gemini", isOn: $settings.sortTopicsWithGemini)
+                } header: {
+                    Text("Topics")
+                } footer: {
+                    Text("Sends each paper's title, authors and abstract (or its first 1,500 characters) to Google. When this is off, topics are sorted on this device.")
+                }
+            }
+
             if settings.engine == .gemini {
                 keySection
                 if settings.hasKey {
@@ -70,7 +81,7 @@ struct AIModelSettingsView: View {
                 status = .idle
             }
         } message: {
-            Text("Ask about this paper switches back to on-device.")
+            Text("Ask about this paper switches back to on-device, and Gemini stops reading equations and sorting topics.")
         }
         .confirmationDialog("Delete the equation model?", isPresented: $confirmDeleteModel, titleVisibility: .visible) {
             Button("Delete Model", role: .destructive) { modelStore.delete() }
@@ -98,7 +109,9 @@ struct AIModelSettingsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("On Device keeps equation images on this device. Gemini sends them to Google.")
                 if settings.effectiveEquationReader == .onDevice, !modelStore.isInstalled {
-                    Text("Install the equation model below to read equations on this device.")
+                    Text(settings.hasKey
+                         ? "Install the equation model below to read equations on this device, or choose Gemini."
+                         : "Install the equation model below to read equations on this device.")
                 }
                 if settings.effectiveEquationReader == .gemini, !settings.hasKey {
                     Text("Gemini needs an API key. Set the answer engine to Gemini above to add one.")

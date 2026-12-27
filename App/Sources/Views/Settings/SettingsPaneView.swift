@@ -335,7 +335,7 @@ struct SettingsPaneView: View {
         Section {
             TopicResortButton(libraryStore: libraryStore)
         } footer: {
-            Text("Topics are assigned on this device with Apple Intelligence. When a Gemini API key is set, sorting uses Gemini instead and sends only titles, authors and abstracts (or the first 1,500 characters) to Google. Edit a paper's topics from its context menu; your edits are kept when topics are re-sorted.")
+            Text("Topics are assigned on this device with Apple Intelligence, unless you turn on Sort topics with Gemini under AI Model. Edit a paper's topics from its context menu; your edits are kept when topics are re-sorted.")
         }
     }
 

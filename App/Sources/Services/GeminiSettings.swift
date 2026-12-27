@@ -50,6 +50,11 @@ final class GeminiSettings {
         didSet { defaults.set(equationReaderChoice?.rawValue, forKey: Keys.equationReader) }
     }
 
+    /// Sort topics with Gemini. Off until the user turns it on; saving a key is not enough.
+    var sortTopicsWithGemini: Bool {
+        didSet { defaults.set(sortTopicsWithGemini, forKey: Keys.sortTopics) }
+    }
+
     private enum Keys {
         static let engine = "qa.engine"
         static let webSearch = "qa.gemini.webSearch"
@@ -57,6 +62,7 @@ final class GeminiSettings {
         static let models = "qa.gemini.models"
         static let recoverEquationLaTeX = "pdf.recoverEquationLaTeX"
         static let equationReader = "pdf.equationReader"
+        static let sortTopics = "topics.sortWithGemini"
     }
 
     init(defaults: UserDefaults = .standard, keychain: KeychainStore = .gemini) {
@@ -73,6 +79,7 @@ final class GeminiSettings {
         hasKey = keychain.read() != nil
         recoverEquationLaTeX = defaults.object(forKey: Keys.recoverEquationLaTeX) as? Bool ?? true
         equationReaderChoice = EquationBackend(rawValue: defaults.string(forKey: Keys.equationReader) ?? "")
+        sortTopicsWithGemini = defaults.bool(forKey: Keys.sortTopics)
     }
 
     var apiKey: String? { keychain.read() }
@@ -80,12 +87,14 @@ final class GeminiSettings {
     /// True when Gemini should answer: opted in and a key is stored.
     var isGeminiActive: Bool { engine == .gemini && hasKey }
 
-    /// The reader shown in settings: the user's pick, else on-device when the model is installed, else Gemini when a key is stored.
+    /// The key to sort topics with, or nil when the user has not turned that on.
+    var topicSortingKey: String? { sortTopicsWithGemini ? apiKey : nil }
+
+    /// The reader shown in settings: the user's pick, else on-device.
     var effectiveEquationReader: EquationBackend {
-        EquationBackend.effective(preference: equationReaderChoice, onDeviceModelInstalled: ModelStore.shared.isInstalled, geminiKeyStored: hasKey)
+        EquationBackend.effective(preference: equationReaderChoice)
     }
 
-    /// Picking a reader is a choice from then on; the default no longer follows what is installed.
     func chooseEquationReader(_ reader: EquationBackend) {
         equationReaderChoice = reader
     }
@@ -138,6 +147,9 @@ final class GeminiSettings {
         models = []
         selectedModelID = ""
         engine = .onDevice
+        // A key added later starts with every Gemini use off again.
+        sortTopicsWithGemini = false
+        if equationReaderChoice == .gemini { equationReaderChoice = nil }
     }
 
     func updateModels(_ list: [GeminiModelInfo]) {

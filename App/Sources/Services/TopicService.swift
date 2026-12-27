@@ -41,7 +41,7 @@ struct SubtopicGuess {
 
 /// Files papers and books in a topic tree (field, subtopic, optionally deeper) without blocking the UI or playback.
 ///
-/// With a Gemini API key set, papers go to Gemini in batches (titles, authors and abstracts only), marked
+/// With "Sort topics with Gemini" on and a key set, papers go to Gemini in batches (titles, authors and abstracts only), marked
 /// `.autoGemini`. Without one, or when Gemini fails, Apple's on-device model is used. The last fallback is a
 /// keyword table, marked `.autoBasic` so a later run upgrades it. Topics the user set are never touched.
 @Observable
@@ -272,7 +272,8 @@ final class TopicService {
         }
     }
 
-    static var geminiKey: String? { GeminiSettings.shared.apiKey }
+    /// Nil unless a key is stored and "Sort topics with Gemini" is on.
+    static var geminiKey: String? { GeminiSettings.shared.topicSortingKey }
 
     // MARK: - Splitting crowded nodes
 

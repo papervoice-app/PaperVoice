@@ -174,7 +174,7 @@ The app icon is an Icon Composer file, `App/Resources/AppIcon.icon`, with three 
 
 No accounts, analytics or ads. Your library stays on your device unless you pick a sync folder. PaperVoice uses the network to import from a link, look up similar papers, and download the voices and equation models you choose from Hugging Face.
 
-Gemini is optional and needs your own API key. Once a key is saved, PaperVoice sends Google images of the equations in your PDFs (unless the equation reader is set to On Device or turned off under AI Model) and titles, authors and abstracts for topic sorting. Questions send the paper's text only when Gemini is the answer engine. Details: [privacy policy](https://papervoice-app.github.io/privacy/).
+Gemini is optional and needs your own API key. A saved key sends nothing from your papers by itself. Under Settings > AI Model you choose each use: Gemini as the answer engine sends the paper's text and your questions, Gemini as the equation reader sends images of the equations in your PDFs, and Sort topics with Gemini sends titles, authors and abstracts (or the first 1,500 characters). Details: [privacy policy](https://papervoice-app.github.io/privacy/).
 
 ## License
 

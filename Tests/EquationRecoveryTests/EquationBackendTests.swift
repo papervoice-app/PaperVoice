@@ -16,8 +16,8 @@ private actor Sink {
         #expect(EquationBackend.resolve(preference: nil, onDeviceModelInstalled: true, geminiKeyStored: true) == .onDevice)
     }
 
-    @Test func defaultsToGeminiWhenOnlyAKeyExists() {
-        #expect(EquationBackend.resolve(preference: nil, onDeviceModelInstalled: false, geminiKeyStored: true) == .gemini)
+    @Test func aStoredKeyAloneNeverSendsEquationsToGemini() {
+        #expect(EquationBackend.resolve(preference: nil, onDeviceModelInstalled: false, geminiKeyStored: true) == nil)
     }
 
     @Test func nothingRunsWithoutModelOrKey() {
@@ -32,9 +32,8 @@ private actor Sink {
     }
 
     @Test func settingShowsTheDefaultWhenNothingWasChosen() {
-        #expect(EquationBackend.effective(preference: nil, onDeviceModelInstalled: false, geminiKeyStored: true) == .gemini)
-        #expect(EquationBackend.effective(preference: nil, onDeviceModelInstalled: false, geminiKeyStored: false) == .onDevice)
-        #expect(EquationBackend.effective(preference: .gemini, onDeviceModelInstalled: true, geminiKeyStored: true) == .gemini)
+        #expect(EquationBackend.effective(preference: nil) == .onDevice)
+        #expect(EquationBackend.effective(preference: .gemini) == .gemini)
     }
 
     @Test func recognizerIDsAreStable() {

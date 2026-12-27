@@ -16,19 +16,16 @@ public enum EquationBackend: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// What the reader setting shows: the user's pick, or the default. The default is on-device when the model is
-    /// installed, otherwise Gemini when a key is stored, otherwise on-device (so the setting points at the model to install).
-    public static func effective(preference: EquationBackend?, onDeviceModelInstalled: Bool, geminiKeyStored: Bool) -> EquationBackend {
-        if let preference { return preference }
-        if onDeviceModelInstalled { return .onDevice }
-        return geminiKeyStored ? .gemini : .onDevice
+    /// What the reader setting shows: the user's pick, or on-device. A stored Gemini key never changes the default,
+    /// so equation images go to Google only after the user picks Gemini.
+    public static func effective(preference: EquationBackend?) -> EquationBackend {
+        preference ?? .onDevice
     }
 
     /// The backend that can run right now, or nil when the chosen one is not available
     /// (model not installed, or no key).
     public static func resolve(preference: EquationBackend?, onDeviceModelInstalled: Bool, geminiKeyStored: Bool) -> EquationBackend? {
-        let chosen = effective(preference: preference, onDeviceModelInstalled: onDeviceModelInstalled, geminiKeyStored: geminiKeyStored)
-        switch chosen {
+        switch effective(preference: preference) {
         case .onDevice: return onDeviceModelInstalled ? .onDevice : nil
         case .gemini: return geminiKeyStored ? .gemini : nil
         }
